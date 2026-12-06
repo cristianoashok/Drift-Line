@@ -1,11 +1,14 @@
 package com.steadfast.app
 
 import android.app.admin.DevicePolicyManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Security
@@ -33,6 +37,7 @@ import com.steadfast.app.guard.SteadfastDeviceAdminReceiver
 import com.steadfast.app.ui.AiCoachTab
 import com.steadfast.app.ui.CravingsAndMealsTab
 import com.steadfast.app.ui.DashboardTab
+import com.steadfast.app.ui.LogsTab
 import com.steadfast.app.ui.ShieldTab
 import com.steadfast.app.ui.SteadfastViewModel
 import com.steadfast.app.vpn.SteadfastVpnService
@@ -89,6 +94,12 @@ class MainActivity : ComponentActivity() {
                                 onClick = { viewModel.selectTab(3) },
                                 icon = { Icon(Icons.Default.Security, contentDescription = "Shield") },
                                 label = { Text("Shield") }
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedTab == 4,
+                                onClick = { viewModel.selectTab(4) },
+                                icon = { Icon(Icons.Default.BugReport, contentDescription = "Logs") },
+                                label = { Text("Logs") }
                             )
                         }
                     }
@@ -162,6 +173,24 @@ class MainActivity : ComponentActivity() {
                                 onOpenAccessibilitySettings = {
                                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                                 }
+                            )
+                            4 -> LogsTab(
+                                state = state,
+                                onRefreshLogs = viewModel::refreshLogs,
+                                onRunWatchDiagnostics = viewModel::runWatchDiagnostics,
+                                onCopyLogs = {
+                                    val cm = getSystemService(ClipboardManager::class.java)
+                                    cm.setPrimaryClip(ClipData.newPlainText("Steadfast Logs", viewModel.getFullLogsText()))
+                                    Toast.makeText(this@MainActivity, "Logs copied", Toast.LENGTH_SHORT).show()
+                                },
+                                onShareLogs = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, viewModel.getFullLogsText())
+                                    }
+                                    startActivity(Intent.createChooser(shareIntent, "Share Steadfast Logs"))
+                                },
+                                onClearLogs = viewModel::clearLogs
                             )
                         }
                     }

@@ -17,6 +17,7 @@ import com.steadfast.app.data.SteadfastDbHelper
 import com.steadfast.app.data.SteadfastPrefs
 import com.steadfast.app.health.HealthConnectRepository
 import com.steadfast.app.health.HealthLoadResult
+import com.steadfast.app.logging.SteadfastLogger
 import com.steadfast.app.vpn.SteadfastVpnService
 import com.steadfast.app.wear.SteadfastWearListenerService
 import com.steadfast.core.CravingCategory
@@ -55,7 +56,8 @@ data class SteadfastUiState(
     val geminiLoading: Boolean = false,
     val exportOptions: ShareExportOptions = ShareExportOptions(),
     val urgeSurfRemainingSec: Int = 0,
-    val latestWatchSignal: WatchSignal? = null
+    val latestWatchSignal: WatchSignal? = null,
+    val logLines: List<String> = emptyList()
 )
 
 class SteadfastViewModel(application: Application) : AndroidViewModel(application) {
@@ -76,6 +78,8 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
+        SteadfastLogger.init(application)
+        SteadfastLogger.i("APP", "SteadfastViewModel initialized")
         val filter = IntentFilter(SteadfastWearListenerService.ACTION_WEAR_DATA_UPDATED)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             application.registerReceiver(wearReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -118,6 +122,41 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectTab(tab: Int) {
         _uiState.update { it.copy(selectedTab = tab) }
+        if (tab == 4) refreshLogs()
+    }
+
+    fun refreshLogs() {
+        val lines = SteadfastLogger.readLines(getApplication())
+        _uiState.update { it.copy(logLines = lines) }
+    }
+
+    fun clearLogs() {
+        SteadfastLogger.clear(getApplication())
+        SteadfastLogger.i("LOGS", "Logs cleared by user")
+        refreshLogs()
+    }
+
+    fun getFullLogsText(): String = SteadfastLogger.readFullText(getApplication())
+
+    fun runWatchDiagnostics() {
+        val app = getApplication<Application>()
+        SteadfastLogger.i("WEAR_DIAG", "Checking connected Wear nodes...")
+        runCatching {
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    val desc = nodes.joinToString(", ") { "${it.displayName}(${it.id}, nearby=${it.isNearby})" }
+                    SteadfastLogger.i("WEAR_DIAG", "Connected nodes (${nodes.size}): [$desc]")
+                    refreshLogs()
+                }
+                .addOnFailureListener { err ->
+                    SteadfastLogger.e("WEAR_DIAG", "connectedNodes failed", err)
+                    refreshLogs()
+                }
+        }.onFailure { err ->
+            SteadfastLogger.e("WEAR_DIAG", "Wearable NodeClient unavailable", err)
+        }
+        pullLatestWatchDataItem()
+        refreshLogs()
     }
 
     fun showGuardBanner(reason: String?) {
@@ -139,7 +178,9 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 .addOnSuccessListener { buffer ->
                     try {
                         var imported = false
+                        var totalItems = 0
                         for (item in buffer) {
+                            totalItems++
                             if (item.uri.path == WearSyncContract.PATH_WATCH_SIGNAL) {
                                 val map = DataMapItem.fromDataItem(item).dataMap
                                 val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, 0L)
@@ -159,11 +200,18 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
                         }
-                        if (imported) recomputeState()
+                        SteadfastLogger.i("WEAR_PULL", "DataClient items=$totalItems, importedNew=$imported")
+                        if (imported) recomputeState() else refreshLogs()
                     } finally {
                         buffer.release()
                     }
                 }
+                .addOnFailureListener { err ->
+                    SteadfastLogger.e("WEAR_PULL", "DataClient getDataItems failed", err)
+                    refreshLogs()
+                }
+        }.onFailure { err ->
+            SteadfastLogger.e("WEAR_PULL", "Wearable DataClient exception", err)
         }
     }
 
@@ -210,7 +258,8 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 customDomains = prefs.getCustomBlockedDomains(),
                 pauseDeliveryOnHighRisk = prefs.pauseDeliveryOnHighRisk,
                 geminiApiKey = prefs.geminiApiKey,
-                latestWatchSignal = watchSignal
+                latestWatchSignal = watchSignal,
+                logLines = SteadfastLogger.readLines(getApplication())
             )
         }
     }

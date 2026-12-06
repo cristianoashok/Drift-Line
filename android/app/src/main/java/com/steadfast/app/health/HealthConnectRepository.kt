@@ -14,6 +14,7 @@ import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import com.steadfast.app.logging.SteadfastLogger
 import com.steadfast.core.ExerciseSessionSummary
 import com.steadfast.core.HealthMath
 import com.steadfast.core.HealthSnapshot
@@ -69,6 +70,8 @@ class HealthConnectRepository(private val context: Context) {
             } else {
                 "Health Connect is unavailable on this device (status=$sdkStatus)."
             }
+            SteadfastLogger.w("HC", "SDK unavailable: status=$sdkStatus, updateNeeded=$updateNeeded")
+
             return HealthLoadResult(
                 sdkStatus = sdkStatus,
                 needsProviderUpdate = updateNeeded,
@@ -88,6 +91,8 @@ class HealthConnectRepository(private val context: Context) {
         val grantedOurs = granted.intersect(requiredPermissions)
 
         if (grantedOurs.isEmpty()) {
+            SteadfastLogger.w("HC", "No Health Connect permissions granted yet (0/${requiredPermissions.size})")
+
             return HealthLoadResult(
                 sdkStatus = sdkStatus,
                 needsProviderUpdate = false,
@@ -123,8 +128,9 @@ class HealthConnectRepository(private val context: Context) {
             ?.average()
             ?.toInt()
 
-        // 2. Steps today (aggregated to deduplicate Phone + Galaxy Watch sources)
+        // 2. Steps today (aggregated to deduplicate Phone + Galaxy Watch sources) + log origins for diagnostics
         val stepsToday = readAggregatedSteps(client, startOfToday, now)
+        logStepOrigins(client, startOfToday, now, stepsToday)
 
         // 3. Exercise sessions (7d & today) — splits workout HR vs resting HR
         val exercises7d = readExercises(client, sevenDaysAgo, now)
@@ -201,6 +207,13 @@ class HealthConnectRepository(private val context: Context) {
             }
         }
 
+        SteadfastLogger.i(
+            "HC",
+            "Sync ok: perms=${grantedOurs.size}/${requiredPermissions.size}, sleepMin=$sleepLastNightMin, " +
+                "steps=$stepsToday, hrSamplesToday=${todayPoints.size}, latestHr=${latestPointToday?.bpm?.toInt()}, " +
+                "exercisesToday=${exercisesToday.size}, hrv7d=${hrv7d.size}"
+        )
+
         return HealthLoadResult(
             sdkStatus = sdkStatus,
             needsProviderUpdate = false,
@@ -239,6 +252,28 @@ class HealthConnectRepository(private val context: Context) {
                 )
             ).records
         }.getOrDefault(emptyList())
+    }
+
+    private suspend fun logStepOrigins(
+        client: HealthConnectClient,
+        start: Instant,
+        end: Instant,
+        aggregatedTotal: Long
+    ) {
+        runCatching {
+            val records = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = StepsRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(start, end)
+                )
+            ).records
+            val byPkg = records.groupBy { it.metadata.dataOrigin.packageName }
+                .entries
+                .joinToString(", ") { (pkg, list) -> "$pkg=${list.sumOf { it.count }}" }
+            SteadfastLogger.i("HC_STEPS", "Aggregated=$aggregatedTotal | rawByOrigin=[$byPkg]")
+        }.onFailure { err ->
+            SteadfastLogger.e("HC_STEPS", "Failed reading step origins", err)
+        }
     }
 
     private suspend fun readAggregatedSteps(

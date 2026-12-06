@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.steadfast.app.MainActivity
 import com.steadfast.app.data.SteadfastPrefs
+import com.steadfast.app.logging.SteadfastLogger
 import com.steadfast.core.DomainMatcher
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -38,6 +39,7 @@ class SteadfastVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        SteadfastLogger.init(this)
         prefs = SteadfastPrefs(this)
         reloadMatcher()
     }
@@ -76,9 +78,12 @@ class SteadfastVpnService : VpnService() {
     private fun reloadMatcher() {
         val loaded = runCatching {
             assets.open("domains.txt.gz").use { DomainMatcher.fromGzipStream(it) }
+        }.onFailure { err ->
+            SteadfastLogger.e("VPN", "Failed loading domains.txt.gz", err)
         }.getOrElse { DomainMatcher() }
         loaded.addAll(prefs.getCustomBlockedDomains())
         matcher = loaded
+        SteadfastLogger.i("VPN", "Loaded ${loaded.size} blocked domains")
     }
 
     private fun startVpn() {
@@ -95,9 +100,11 @@ class SteadfastVpnService : VpnService() {
 
         tunInterface = builder.establish()
         if (tunInterface == null) {
+            SteadfastLogger.e("VPN", "builder.establish() returned null (VPN permission missing or revoked)")
             running.set(false)
             return
         }
+        SteadfastLogger.i("VPN", "VPN interface established (DNS 10.0.0.1 -> Cloudflare Family 1.1.1.3)")
 
         val executor = Executors.newFixedThreadPool(4)
         workerExecutor = executor

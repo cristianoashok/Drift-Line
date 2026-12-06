@@ -1,5 +1,6 @@
 package com.steadfast.app.ai
 
+import com.steadfast.app.logging.SteadfastLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -57,8 +58,10 @@ class GeminiCoachClient {
                     it.readText()
                 }
                 if (status !in 200..299) {
+                    SteadfastLogger.e("GEMINI", "HTTP $status: $rawResponse")
                     error("Gemini API HTTP $status: $rawResponse")
                 }
+                SteadfastLogger.i("GEMINI", "Coaching response received (HTTP $status)")
 
                 val json = JSONObject(rawResponse)
                 val candidates = json.optJSONArray("candidates")

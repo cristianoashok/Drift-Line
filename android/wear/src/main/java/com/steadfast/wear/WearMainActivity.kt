@@ -55,6 +55,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private var liveHrBpm by mutableDoubleStateOf(0.0)
     private var isMoving by mutableStateOf(false)
     private var sensorGranted by mutableStateOf(false)
+    private var syncStatus by mutableStateOf("Phone: checking...")
     private var lastSentSignalMs = 0L
 
     private val permissionLauncher = registerForActivityResult(
@@ -71,6 +72,13 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 
         val dataClient = Wearable.getDataClient(this)
+        Wearable.getNodeClient(this).connectedNodes
+            .addOnSuccessListener { nodes ->
+                syncStatus = if (nodes.isEmpty()) "Phone: 0 nodes" else "Phone: ${nodes.size} connected"
+            }
+            .addOnFailureListener { err ->
+                syncStatus = "Node err: ${err.javaClass.simpleName}"
+            }
 
         sensorGranted = ContextCompat.checkSelfPermission(
             this,
@@ -87,6 +95,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     liveHrBpm = liveHrBpm,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
+                    syncStatus = syncStatus,
                     onRequestSensorPermission = {
                         permissionLauncher.launch(Manifest.permission.BODY_SENSORS)
                     },
@@ -96,6 +105,8 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                             dataMap.putString(WearSyncContract.KEY_CRAVING_CATEGORY, category.name)
                         }.asPutDataRequest().setUrgent()
                         dataClient.putDataItem(req)
+                            .addOnSuccessListener { syncStatus = "Craving sent" }
+                            .addOnFailureListener { err -> syncStatus = "Send err: ${err.message}" }
                     }
                 )
             }
@@ -151,6 +162,8 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
             dataMap.putBoolean(WearSyncContract.KEY_IS_MOVING, moving)
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(this).putDataItem(req)
+            .addOnSuccessListener { syncStatus = "Synced HR ${bpm.toInt()}" }
+            .addOnFailureListener { err -> syncStatus = "HR err: ${err.javaClass.simpleName}" }
     }
 }
 
@@ -159,6 +172,7 @@ private fun WearCravingScreen(
     liveHrBpm: Double,
     isMoving: Boolean,
     sensorGranted: Boolean,
+    syncStatus: String,
     onRequestSensorPermission: () -> Unit,
     onCravingTap: (CravingCategory) -> Unit
 ) {
@@ -191,7 +205,7 @@ private fun WearCravingScreen(
             style = MaterialTheme.typography.title3
         )
         Text(
-            text = hrLabel,
+            text = "$hrLabel | $syncStatus",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.caption2,
             modifier = Modifier.padding(top = 2.dp)

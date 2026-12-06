@@ -34,8 +34,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.RiskTier
 import com.steadfast.core.UnlockState
@@ -607,6 +609,72 @@ private fun LogCravingDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+fun LogsTab(
+    state: SteadfastUiState,
+    onRefreshLogs: () -> Unit,
+    onRunWatchDiagnostics: () -> Unit,
+    onCopyLogs: () -> Unit,
+    onShareLogs: () -> Unit,
+    onClearLogs: () -> Unit
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bug & Sync Logger", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Captures Health Connect step sources, HR sync timing, Wear OS watch connections, VPN rules, and crash stack traces.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onRunWatchDiagnostics, modifier = Modifier.weight(1f)) {
+                            Text("Test Watch Link")
+                        }
+                        OutlinedButton(onClick = onRefreshLogs) {
+                            Text("Refresh")
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onCopyLogs, modifier = Modifier.weight(1f)) {
+                            Text("Copy")
+                        }
+                        OutlinedButton(onClick = onShareLogs, modifier = Modifier.weight(1f)) {
+                            Text("Share")
+                        }
+                        TextButton(onClick = onClearLogs) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.logLines.isEmpty()) {
+            item {
+                Text("No logs recorded yet. Tap Refresh Health & Watch or Test Watch Link.")
+            }
+        } else {
+            items(state.logLines) { line ->
+                val textColor = when {
+                    "[E/" in line -> MaterialTheme.colorScheme.error
+                    "[W/" in line -> Color(0xFFB26A00)
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                Text(
+                    text = line,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = textColor
+                )
+            }
+        }
+    }
 }
 
 private fun formatDurationMs(ms: Long): String {

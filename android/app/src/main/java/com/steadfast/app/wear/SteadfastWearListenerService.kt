@@ -12,6 +12,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.steadfast.app.MainActivity
 import com.steadfast.app.data.SteadfastDbHelper
 import com.steadfast.app.data.SteadfastPrefs
+import com.steadfast.app.logging.SteadfastLogger
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.CravingEntry
 import com.steadfast.core.RiskEngine
@@ -28,6 +29,7 @@ import java.time.LocalTime
 class SteadfastWearListenerService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
+        SteadfastLogger.init(this)
         val db = SteadfastDbHelper(this)
         val prefs = SteadfastPrefs(this)
         var updated = false
@@ -42,6 +44,7 @@ class SteadfastWearListenerService : WearableListenerService() {
                     val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                     val catName = map.getString(WearSyncContract.KEY_CRAVING_CATEGORY, CravingCategory.PORN.name)
                     val category = runCatching { CravingCategory.valueOf(catName) }.getOrDefault(CravingCategory.PORN)
+                    SteadfastLogger.i("WEAR_RX", "Received CRAVING_TAP: category=$category")
                     db.insertCraving(
                         CravingEntry(
                             timestampMs = ts,
@@ -57,6 +60,7 @@ class SteadfastWearListenerService : WearableListenerService() {
                 WearSyncContract.PATH_WATCH_SIGNAL -> {
                     val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                     val hr = map.getDouble(WearSyncContract.KEY_HEART_RATE, 0.0)
+                    SteadfastLogger.i("WEAR_RX", "Received WATCH_SIGNAL: hr=${hr.toInt()} bpm, ts=$ts")
                     if (hr > 0.0) {
                         val hrv = if (map.containsKey(WearSyncContract.KEY_HRV_RMSSD)) {
                             map.getDouble(WearSyncContract.KEY_HRV_RMSSD)
