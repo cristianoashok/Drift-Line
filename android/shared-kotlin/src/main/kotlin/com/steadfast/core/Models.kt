@@ -57,6 +57,16 @@ data class WatchSignal(
     val isMovingOrExercising: Boolean
 )
 
+data class WatchDailyStats(
+    val dateIso: String,
+    val timestampMs: Long,
+    val stepsDaily: Long,
+    val caloriesDaily: Double,
+    val distanceMetersDaily: Double,
+    val sleepMinutesEstimated: Int?,
+    val activityState: String
+)
+
 data class StreakInfo(
     val pornFreeDays: Int,
     val sugarFreeDays: Int

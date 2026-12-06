@@ -45,6 +45,7 @@ class WatchHrSampleService : Service(), SensorEventListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         sourceNodeId = intent?.getStringExtra(EXTRA_NODE_ID)
         startForeground(NOTIFICATION_ID, buildNotification())
+        WatchHealthStore(this).publishToPhone(this)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
             sourceNodeId?.let { sendAck(it, "fg_err_no_body_sensors") }

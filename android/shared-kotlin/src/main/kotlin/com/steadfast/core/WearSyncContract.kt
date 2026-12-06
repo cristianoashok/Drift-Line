@@ -5,6 +5,7 @@ package com.steadfast.core
  */
 object WearSyncContract {
     const val PATH_WATCH_SIGNAL = "/steadfast/watch_signal"
+    const val PATH_WATCH_DAILY_STATS = "/steadfast/watch_daily_stats"
     const val PATH_CRAVING_TAP = "/steadfast/craving_tap"
     const val PATH_RISK_STATE = "/steadfast/risk_state"
     const val PATH_REQUEST_SYNC = "/steadfast/request_sync"
@@ -17,4 +18,11 @@ object WearSyncContract {
     const val KEY_IS_MOVING = "moving"
     const val KEY_CRAVING_CATEGORY = "cat"
     const val KEY_RISK_TIER = "risk_tier"
+
+    const val KEY_DATE_ISO = "date_iso"
+    const val KEY_STEPS_DAILY = "steps_daily"
+    const val KEY_CALORIES_DAILY = "calories_daily"
+    const val KEY_DISTANCE_DAILY = "distance_daily"
+    const val KEY_SLEEP_MINUTES_WATCH = "sleep_minutes_watch"
+    const val KEY_USER_ACTIVITY_STATE = "activity_state"
 }

@@ -5,6 +5,8 @@ import android.os.SystemClock
 import com.steadfast.core.ClockSample
 import com.steadfast.core.UnlockState
 import com.steadfast.core.UnlockStateMachine
+import com.steadfast.core.WatchDailyStats
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
 class SteadfastPrefs(context: Context) {
@@ -130,6 +132,34 @@ class SteadfastPrefs(context: Context) {
         prefs.edit().putStringSet(KEY_CUSTOM_DOMAINS, updated).apply()
     }
 
+    fun saveWatchDailyStats(stats: WatchDailyStats) {
+        prefs.edit()
+            .putString(KEY_WATCH_DATE, stats.dateIso)
+            .putLong(KEY_WATCH_TS, stats.timestampMs)
+            .putLong(KEY_WATCH_STEPS, stats.stepsDaily)
+            .putFloat(KEY_WATCH_CALORIES, stats.caloriesDaily.toFloat())
+            .putFloat(KEY_WATCH_DISTANCE, stats.distanceMetersDaily.toFloat())
+            .putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
+            .putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
+            .apply()
+    }
+
+    fun loadWatchDailyStats(): WatchDailyStats? {
+        val today = LocalDate.now().toString()
+        val savedDate = prefs.getString(KEY_WATCH_DATE, null) ?: return null
+        if (savedDate != today) return null
+        val sleepMin = prefs.getInt(KEY_WATCH_SLEEP_MIN, -1)
+        return WatchDailyStats(
+            dateIso = savedDate,
+            timestampMs = prefs.getLong(KEY_WATCH_TS, 0L),
+            stepsDaily = prefs.getLong(KEY_WATCH_STEPS, 0L),
+            caloriesDaily = prefs.getFloat(KEY_WATCH_CALORIES, 0f).toDouble(),
+            distanceMetersDaily = prefs.getFloat(KEY_WATCH_DISTANCE, 0f).toDouble(),
+            sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
+            activityState = prefs.getString(KEY_WATCH_ACTIVITY_STATE, "PASSIVE") ?: "PASSIVE"
+        )
+    }
+
     companion object {
         private const val KEY_UNLOCK_STATE = "unlock_state"
         private const val KEY_DELAY_MS = "unlock_delay_ms"
@@ -148,5 +178,12 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_CURRENT_RISK_HIGH = "current_risk_high"
         private const val KEY_YT_RESTRICTED = "yt_restricted"
         private const val KEY_CUSTOM_DOMAINS = "custom_blocked_domains"
+        private const val KEY_WATCH_DATE = "watch_date_iso"
+        private const val KEY_WATCH_TS = "watch_stats_ts"
+        private const val KEY_WATCH_STEPS = "watch_steps_daily"
+        private const val KEY_WATCH_CALORIES = "watch_calories_daily"
+        private const val KEY_WATCH_DISTANCE = "watch_distance_daily"
+        private const val KEY_WATCH_SLEEP_MIN = "watch_sleep_min"
+        private const val KEY_WATCH_ACTIVITY_STATE = "watch_activity_state"
     }
 }

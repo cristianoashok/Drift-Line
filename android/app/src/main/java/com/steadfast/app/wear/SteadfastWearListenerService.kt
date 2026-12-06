@@ -19,8 +19,10 @@ import com.steadfast.core.CravingEntry
 import com.steadfast.core.RiskEngine
 import com.steadfast.core.RiskTier
 import com.steadfast.core.StreakInfo
+import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WatchSignal
 import com.steadfast.core.WearSyncContract
+import java.time.LocalDate
 import java.time.LocalTime
 
 /**
@@ -91,6 +93,32 @@ class SteadfastWearListenerService : WearableListenerService() {
                         evaluateRiskAndNotify(db, prefs, signal)
                         updated = true
                     }
+                }
+
+                WearSyncContract.PATH_WATCH_DAILY_STATS -> {
+                    val dateIso = map.getString(WearSyncContract.KEY_DATE_ISO, LocalDate.now().toString())
+                    val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
+                    val steps = map.getLong(WearSyncContract.KEY_STEPS_DAILY, 0L)
+                    val kcal = map.getDouble(WearSyncContract.KEY_CALORIES_DAILY, 0.0)
+                    val dist = map.getDouble(WearSyncContract.KEY_DISTANCE_DAILY, 0.0)
+                    val sleepMin = map.getInt(WearSyncContract.KEY_SLEEP_MINUTES_WATCH, -1)
+                    val state = map.getString(WearSyncContract.KEY_USER_ACTIVITY_STATE, "PASSIVE")
+
+                    val stats = WatchDailyStats(
+                        dateIso = dateIso,
+                        timestampMs = ts,
+                        stepsDaily = steps,
+                        caloriesDaily = kcal,
+                        distanceMetersDaily = dist,
+                        sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
+                        activityState = state
+                    )
+                    prefs.saveWatchDailyStats(stats)
+                    SteadfastLogger.i(
+                        "WEAR_RX",
+                        "Received WATCH_DAILY_STATS: steps=$steps, kcal=${kcal.toInt()}, dist=${dist.toInt()}m, sleepMin=$sleepMin, state=$state"
+                    )
+                    updated = true
                 }
             }
         }

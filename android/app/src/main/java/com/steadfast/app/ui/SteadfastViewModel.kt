@@ -28,6 +28,7 @@ import com.steadfast.core.RiskEngine
 import com.steadfast.core.RiskTier
 import com.steadfast.core.StreakInfo
 import com.steadfast.core.UnlockState
+import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WatchSignal
 import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
@@ -36,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.LocalTime
 
 data class SteadfastUiState(
@@ -57,6 +59,7 @@ data class SteadfastUiState(
     val exportOptions: ShareExportOptions = ShareExportOptions(),
     val urgeSurfRemainingSec: Int = 0,
     val latestWatchSignal: WatchSignal? = null,
+    val watchDailyStats: WatchDailyStats? = null,
     val logLines: List<String> = emptyList(),
     val isRefreshingHealth: Boolean = false
 )
@@ -231,6 +234,26 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                     )
                                     imported = true
                                 }
+                            } else if (item.uri.path == WearSyncContract.PATH_WATCH_DAILY_STATS) {
+                                val map = DataMapItem.fromDataItem(item).dataMap
+                                val dateIso = map.getString(WearSyncContract.KEY_DATE_ISO, LocalDate.now().toString())
+                                val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, 0L)
+                                val existingTs = prefs.loadWatchDailyStats()?.timestampMs ?: 0L
+                                if (dateIso == LocalDate.now().toString() && ts > existingTs) {
+                                    val sleepMin = map.getInt(WearSyncContract.KEY_SLEEP_MINUTES_WATCH, -1)
+                                    prefs.saveWatchDailyStats(
+                                        WatchDailyStats(
+                                            dateIso = dateIso,
+                                            timestampMs = ts,
+                                            stepsDaily = map.getLong(WearSyncContract.KEY_STEPS_DAILY, 0L),
+                                            caloriesDaily = map.getDouble(WearSyncContract.KEY_CALORIES_DAILY, 0.0),
+                                            distanceMetersDaily = map.getDouble(WearSyncContract.KEY_DISTANCE_DAILY, 0.0),
+                                            sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
+                                            activityState = map.getString(WearSyncContract.KEY_USER_ACTIVITY_STATE, "PASSIVE")
+                                        )
+                                    )
+                                    imported = true
+                                }
                             }
                         }
                         SteadfastLogger.i("WEAR_PULL", "DataClient items=$totalItems, importedNew=$imported")
@@ -257,15 +280,34 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
         val meals = db.getRecentMeals(oneDayAgo)
         val lastBalancedMealMs = db.getLastBalancedMealMs()
         val watchSignal = db.getLatestWatchSignal()
+        val watchStats = prefs.loadWatchDailyStats()
         val streak = StreakInfo(prefs.pornFreeDays(now), prefs.sugarFreeDays(now))
+
+        val hcSnap = healthResult?.todaySnapshot
+        val watchSleepMin = watchStats?.sleepMinutesEstimated
+        val effectiveHealth = when {
+            hcSnap != null -> hcSnap.copy(
+                sleepMinutes = watchSleepMin ?: hcSnap.sleepMinutes,
+                steps = if (watchStats != null && watchStats.stepsDaily > 0L) watchStats.stepsDaily else hcSnap.steps
+            )
+            watchStats != null -> com.steadfast.core.HealthSnapshot(
+                dateIso = watchStats.dateIso,
+                sleepMinutes = watchSleepMin,
+                steps = watchStats.stepsDaily,
+                restingHeartRateBpm = watchSignal?.heartRateBpm,
+                workoutHeartRateAvgBpm = null,
+                hrvRmssdMs = watchSignal?.hrvRmssdMs
+            )
+            else -> null
+        }
 
         val sm = prefs.loadUnlockStateMachine()
         val risk = riskEngine.evaluate(
             nowMs = now,
             localHour24 = LocalTime.now().hour,
             streak = streak,
-            health = healthResult?.todaySnapshot,
-            baselineRestingHr = healthResult?.baselineRestingHr,
+            health = effectiveHealth,
+            baselineRestingHr = healthResult?.baselineRestingHr ?: 68.0,
             baselineHrvMs = healthResult?.baselineHrvMs,
             latestWatchSignal = watchSignal,
             recentCravings = cravings,
@@ -292,6 +334,7 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 pauseDeliveryOnHighRisk = prefs.pauseDeliveryOnHighRisk,
                 geminiApiKey = prefs.geminiApiKey,
                 latestWatchSignal = watchSignal,
+                watchDailyStats = watchStats,
                 logLines = SteadfastLogger.readLines(getApplication())
             )
         }

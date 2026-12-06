@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.health.services.client.HealthServices
+import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.PassiveListenerConfig
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.MaterialTheme
@@ -42,30 +46,36 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Galaxy Watch 7 (Wear OS) companion:
- * - Reads live Heart Rate (BODY_SENSORS) + accelerometer movement state
- * - Streams WatchSignal updates to Phone Hub every 15s via Wear Data Layer
- * - One-tap Craving SOS / Sugar Urge buttons + 90-second Urge Surfing timer
+ * Galaxy Watch 7 (Wear OS) standalone health & urge-protection hub:
+ * - Registers Wear Health Services PassiveListenerService for live STEPS_DAILY,
+ *   CALORIES_DAILY, DISTANCE_DAILY, HEART_RATE_BPM, and overnight ASLEEP state.
+ * - Reads live Heart Rate + accelerometer movement while open and streams to Phone Hub.
+ * - One-tap Craving SOS / Sugar Urge buttons + 90-second Urge Surfing timer.
  */
 class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
+    private lateinit var healthStore: WatchHealthStore
     private var hrSensor: Sensor? = null
     private var accelSensor: Sensor? = null
 
     private var liveHrBpm by mutableDoubleStateOf(0.0)
+    private var watchStepsToday by mutableLongStateOf(0L)
     private var isMoving by mutableStateOf(false)
     private var sensorGranted by mutableStateOf(false)
+    private var activityGranted by mutableStateOf(false)
     private var bgSensorGranted by mutableStateOf(false)
     private var syncStatus by mutableStateOf("Phone: checking...")
     private var lastSentSignalMs = 0L
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        sensorGranted = granted
-        if (granted) {
-            registerSensors()
+    private val fgPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        sensorGranted = results[Manifest.permission.BODY_SENSORS] == true || hasBodySensors()
+        activityGranted = results[Manifest.permission.ACTIVITY_RECOGNITION] == true || hasActivityRecognition()
+        if (sensorGranted) registerSensors()
+        if (activityGranted) registerPassiveHealthServices()
+        if (sensorGranted && !hasBgSensorPermission()) {
             checkAndRequestBgSensor()
         }
     }
@@ -78,6 +88,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        healthStore = WatchHealthStore(this)
+        watchStepsToday = healthStore.currentStats().stepsDaily
+
         sensorManager = getSystemService(SensorManager::class.java)
         hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
         accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -91,26 +104,37 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                 syncStatus = "Node err: ${err.javaClass.simpleName}"
             }
 
-        sensorGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.BODY_SENSORS
-        ) == PackageManager.PERMISSION_GRANTED
+        sensorGranted = hasBodySensors()
+        activityGranted = hasActivityRecognition()
         bgSensorGranted = hasBgSensorPermission()
 
-        if (!sensorGranted) {
-            permissionLauncher.launch(Manifest.permission.BODY_SENSORS)
+        val missingFg = buildList {
+            if (!sensorGranted) add(Manifest.permission.BODY_SENSORS)
+            if (!activityGranted) add(Manifest.permission.ACTIVITY_RECOGNITION)
+        }
+        if (missingFg.isNotEmpty()) {
+            fgPermissionsLauncher.launch(missingFg.toTypedArray())
+        } else {
+            registerPassiveHealthServices()
         }
 
         setContent {
             MaterialTheme {
                 WearCravingScreen(
                     liveHrBpm = liveHrBpm,
+                    watchStepsToday = watchStepsToday,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
+                    activityGranted = activityGranted,
                     bgSensorGranted = bgSensorGranted,
                     syncStatus = syncStatus,
-                    onRequestSensorPermission = {
-                        permissionLauncher.launch(Manifest.permission.BODY_SENSORS)
+                    onRequestFgPermissions = {
+                        fgPermissionsLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.BODY_SENSORS,
+                                Manifest.permission.ACTIVITY_RECOGNITION
+                            )
+                        )
                     },
                     onRequestBgSensorPermission = {
                         checkAndRequestBgSensor()
@@ -129,6 +153,12 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun hasBodySensors(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.BODY_SENSORS) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasActivityRecognition(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+
     private fun hasBgSensorPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
@@ -143,9 +173,47 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun registerPassiveHealthServices() {
+        val passiveClient = HealthServices.getClient(this).passiveMonitoringClient
+        val executor = ContextCompat.getMainExecutor(this)
+        val capsFuture = passiveClient.getCapabilitiesAsync()
+
+        capsFuture.addListener({
+            runCatching {
+                val supported = capsFuture.get().supportedDataTypesPassiveMonitoring
+                val desired = setOf(
+                    DataType.STEPS_DAILY,
+                    DataType.CALORIES_DAILY,
+                    DataType.DISTANCE_DAILY,
+                    DataType.HEART_RATE_BPM
+                ).filter { it in supported }.toSet()
+
+                if (desired.isEmpty()) return@runCatching
+
+                val config = PassiveListenerConfig.builder()
+                    .setDataTypes(desired)
+                    .setShouldUserActivityInfoBeRequested(true)
+                    .build()
+
+                val regFuture = passiveClient.setPassiveListenerServiceAsync(
+                    WatchPassiveDataService::class.java,
+                    config
+                )
+                regFuture.addListener({
+                    runCatching { regFuture.get() }
+                        .onSuccess {
+                            healthStore.publishToPhone(this)
+                        }
+                }, executor)
+            }
+        }, executor)
+    }
+
     override fun onResume() {
         super.onResume()
+        watchStepsToday = healthStore.currentStats().stepsDaily
         if (sensorGranted) registerSensors()
+        if (activityGranted) registerPassiveHealthServices()
     }
 
     override fun onPause() {
@@ -165,6 +233,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                 val bpm = event.values.firstOrNull()?.toDouble() ?: 0.0
                 if (bpm > 25.0) {
                     liveHrBpm = bpm
+                    watchStepsToday = healthStore.currentStats().stepsDaily
                     maybeSendWatchSignal(bpm, isMoving)
                 }
             }
@@ -173,7 +242,6 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                 val y = event.values[1]
                 val z = event.values[2]
                 val mag = sqrt(x * x + y * y + z * z)
-                // Gravity is ~9.81 m/s^2; sustained deviation > 1.2 indicates active movement
                 isMoving = abs(mag - 9.81f) > 1.2f
             }
         }
@@ -194,17 +262,20 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         Wearable.getDataClient(this).putDataItem(req)
             .addOnSuccessListener { syncStatus = "Synced HR ${bpm.toInt()}" }
             .addOnFailureListener { err -> syncStatus = "HR err: ${err.javaClass.simpleName}" }
+        healthStore.publishToPhone(this)
     }
 }
 
 @Composable
 private fun WearCravingScreen(
     liveHrBpm: Double,
+    watchStepsToday: Long,
     isMoving: Boolean,
     sensorGranted: Boolean,
+    activityGranted: Boolean,
     bgSensorGranted: Boolean,
     syncStatus: String,
-    onRequestSensorPermission: () -> Unit,
+    onRequestFgPermissions: () -> Unit,
     onRequestBgSensorPermission: () -> Unit,
     onCravingTap: (CravingCategory) -> Unit
 ) {
@@ -227,9 +298,9 @@ private fun WearCravingScreen(
         verticalArrangement = Arrangement.Center
     ) {
         val hrLabel = when {
-            !sensorGranted -> "Tap to allow HR sensor"
-            liveHrBpm > 0.0 -> "${liveHrBpm.toInt()} bpm • ${if (isMoving) "Moving" else "Resting"}"
-            else -> "Reading HR..."
+            !sensorGranted -> "Allow HR & Steps"
+            liveHrBpm > 0.0 -> "${liveHrBpm.toInt()} bpm • $watchStepsToday steps"
+            else -> "Reading HR • $watchStepsToday steps"
         }
         Text(
             text = if (surfRemainingSec > 0) "Breathe: ${surfRemainingSec}s" else statusText,
@@ -237,23 +308,28 @@ private fun WearCravingScreen(
             style = MaterialTheme.typography.title3
         )
         Text(
-            text = "$hrLabel | $syncStatus",
+            text = "$hrLabel | ${if (isMoving) "Moving" else "Resting"}",
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.caption2,
             modifier = Modifier.padding(top = 2.dp)
         )
-        if (!sensorGranted) {
+        Text(
+            text = syncStatus,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.caption2
+        )
+        if (!sensorGranted || !activityGranted) {
             Button(
-                onClick = onRequestSensorPermission,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                onClick = onRequestFgPermissions,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 colors = ButtonDefaults.secondaryButtonColors()
             ) {
-                Text("Allow HR Sensor")
+                Text("Allow Watch Sensors")
             }
         } else if (!bgSensorGranted) {
             Button(
                 onClick = onRequestBgSensorPermission,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 colors = ButtonDefaults.secondaryButtonColors()
             ) {
                 Text("Allow BG HR")
@@ -265,7 +341,7 @@ private fun WearCravingScreen(
                 surfRemainingSec = 90
                 statusText = "Pause & step away"
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             colors = ButtonDefaults.primaryButtonColors()
         ) {
             Text("Craving SOS (90s)")
@@ -276,7 +352,7 @@ private fun WearCravingScreen(
                 surfRemainingSec = 90
                 statusText = "Drink water, wait 90s"
             },
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             colors = ButtonDefaults.secondaryButtonColors()
         ) {
             Text("Sugar Urge (90s)")

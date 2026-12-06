@@ -168,7 +168,7 @@ fun DashboardTab(
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Health Connect (Watch Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("Galaxy Watch Core (Live)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
@@ -179,7 +179,7 @@ fun DashboardTab(
                             Text(if (state.isRefreshingHealth) "Syncing..." else "Refresh Sync", maxLines = 1)
                         }
                         OutlinedButton(onClick = onOpenHealthConnect) {
-                            Text("HC Settings", maxLines = 1)
+                            Text("HC Backup", maxLines = 1)
                         }
                     }
                     val watchSig = state.latestWatchSignal
@@ -198,35 +198,48 @@ fun DashboardTab(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    val wStats = state.watchDailyStats
+                    if (wStats != null) {
+                        Text(
+                            "Steps Today (Watch Core): ${wStats.stepsDaily}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val distKm = "%.2f".format(wStats.distanceMetersDaily / 1000.0)
+                        Text("Watch Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • State: ${wStats.activityState}")
+                        val watchSleep = wStats.sleepMinutesEstimated
+                        if (watchSleep != null) {
+                            Text("Sleep (Watch Core): ${watchSleep / 60}h ${watchSleep % 60}m")
+                        }
+                    } else {
+                        Text(
+                            "Steps & Calories (Watch Core): waiting for Watch Passive sync...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (hr == null || !hr.hasPermissions) {
-                        Text(hr?.statusNote ?: "Connect Health Connect to read sleep, steps, workouts, and heart rate.")
+                        Text(
+                            "Optional Health Connect backup not connected yet.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         if (hr?.needsProviderUpdate == true) {
-                            Button(onClick = onInstallHealthConnect) {
+                            OutlinedButton(onClick = onInstallHealthConnect) {
                                 Text("Install / Update Health Connect")
                             }
                         } else {
-                            Button(onClick = onRequestHealthPermissions) {
-                                Text("Grant Health Connect Permissions")
+                            OutlinedButton(onClick = onRequestHealthPermissions) {
+                                Text("Optional: Link Health Connect")
                             }
                         }
                     } else {
                         val snap = hr.todaySnapshot
-                        val sleepText = snap?.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "Not synced yet"
-                        val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
-                        Text("Sleep last night: $sleepText$avgSleepText")
-                        Text("Steps (Samsung Health → HC): ${snap?.steps ?: 0}")
-                        Text(
-                            "Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
-                                "Workout avg: ${snap?.workoutHeartRateAvgBpm?.toInt() ?: "?"} bpm"
-                        )
-                        val latestHrBpm = snap?.latestHeartRateBpm
-                        val latestHrTime = snap?.latestHeartRateTimeMs
-                        if (latestHrBpm != null && latestHrTime != null) {
-                            Text(
-                                "Samsung HC HR cache: ${latestHrBpm.toInt()} bpm at ${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))} (Samsung syncs HC on delay)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        val hcSleep = snap?.sleepMinutes
+                        if (wStats?.sleepMinutesEstimated == null) {
+                            val sleepText = hcSleep?.let { "${it / 60}h ${it % 60}m" } ?: "Tracking overnight via watch"
+                            val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
+                            Text("Sleep last night: $sleepText$avgSleepText")
                         }
                         val exercises = snap?.exercises.orEmpty()
                         if (exercises.isNotEmpty()) {
@@ -238,7 +251,7 @@ fun DashboardTab(
                             }
                         }
                         Text(
-                            text = hr.statusNote,
+                            "HC Backup — Steps: ${snap?.steps ?: 0} • Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
