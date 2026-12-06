@@ -214,16 +214,20 @@ fun DashboardTab(
                         val sleepText = snap?.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "Not synced yet"
                         val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
                         Text("Sleep last night: $sleepText$avgSleepText")
-                        Text("Steps today (HC sync): ${snap?.steps ?: 0}")
-                        val latestHrBpm = snap?.latestHeartRateBpm
-                        val latestHrTime = snap?.latestHeartRateTimeMs
-                        if (latestHrBpm != null && latestHrTime != null) {
-                            Text("Samsung HC HR (batched): ${latestHrBpm.toInt()} bpm (${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))})")
-                        }
+                        Text("Steps (Samsung Health → HC): ${snap?.steps ?: 0}")
                         Text(
                             "Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
                                 "Workout avg: ${snap?.workoutHeartRateAvgBpm?.toInt() ?: "?"} bpm"
                         )
+                        val latestHrBpm = snap?.latestHeartRateBpm
+                        val latestHrTime = snap?.latestHeartRateTimeMs
+                        if (latestHrBpm != null && latestHrTime != null) {
+                            Text(
+                                "Samsung HC HR cache: ${latestHrBpm.toInt()} bpm at ${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))} (Samsung syncs HC on delay)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         val exercises = snap?.exercises.orEmpty()
                         if (exercises.isNotEmpty()) {
                             Text("Today's auto-detected workouts:", fontWeight = FontWeight.Medium)
