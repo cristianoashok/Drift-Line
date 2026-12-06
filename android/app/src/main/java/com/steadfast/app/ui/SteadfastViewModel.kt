@@ -20,9 +20,12 @@ import com.steadfast.app.health.HealthLoadResult
 import com.steadfast.app.logging.SteadfastLogger
 import com.steadfast.app.vpn.SteadfastVpnService
 import com.steadfast.app.wear.SteadfastWearListenerService
+import com.steadfast.core.BodyWeightEntry
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.CravingEntry
+import com.steadfast.core.HealthMath
 import com.steadfast.core.MealCheckIn
+import com.steadfast.core.ReadinessScore
 import com.steadfast.core.RiskAssessment
 import com.steadfast.core.RiskEngine
 import com.steadfast.core.RiskTier
@@ -30,6 +33,7 @@ import com.steadfast.core.StreakInfo
 import com.steadfast.core.UnlockState
 import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WatchSignal
+import com.steadfast.core.WatchWorkoutRecord
 import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +43,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 data class SteadfastUiState(
     val selectedTab: Int = 0,
@@ -61,6 +66,10 @@ data class SteadfastUiState(
     val latestWatchSignal: WatchSignal? = null,
     val watchDailyStats: WatchDailyStats? = null,
     val day1SeedSteps: Long = 0L,
+    val readiness: ReadinessScore = ReadinessScore(60, "Good", emptyList()),
+    val workouts7d: List<WatchWorkoutRecord> = emptyList(),
+    val waterMlToday: Int = 0,
+    val weights: List<BodyWeightEntry> = emptyList(),
     val logLines: List<String> = emptyList(),
     val isRefreshingHealth: Boolean = false
 )
@@ -254,11 +263,31 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                             avgHrBpm = if (map.containsKey(WearSyncContract.KEY_AVG_HR_BPM)) map.getDouble(WearSyncContract.KEY_AVG_HR_BPM) else null,
                                             restingHrBpm = if (map.containsKey(WearSyncContract.KEY_RESTING_HR_BPM)) map.getDouble(WearSyncContract.KEY_RESTING_HR_BPM) else null,
                                             minHrBpm = if (map.containsKey(WearSyncContract.KEY_MIN_HR_BPM)) map.getDouble(WearSyncContract.KEY_MIN_HR_BPM) else null,
-                                            maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null
+                                            maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null,
+                                            floorsDaily = map.getDouble(WearSyncContract.KEY_FLOORS_DAILY, 0.0),
+                                            activeMinutes = map.getInt(WearSyncContract.KEY_ACTIVE_MINUTES, 0),
+                                            zoneFatBurnMin = map.getInt(WearSyncContract.KEY_ZONE_FAT_BURN_MIN, 0),
+                                            zoneCardioMin = map.getInt(WearSyncContract.KEY_ZONE_CARDIO_MIN, 0),
+                                            zonePeakMin = map.getInt(WearSyncContract.KEY_ZONE_PEAK_MIN, 0)
                                         )
                                     )
                                     imported = true
                                 }
+                            } else if (item.uri.path == WearSyncContract.PATH_WORKOUT_COMPLETED) {
+                                val map = DataMapItem.fromDataItem(item).dataMap
+                                val rowId = db.insertWorkoutIfNew(
+                                    WatchWorkoutRecord(
+                                        workoutType = map.getString(WearSyncContract.KEY_WORKOUT_TYPE, "Workout"),
+                                        startMs = map.getLong(WearSyncContract.KEY_WORKOUT_START_MS, 0L),
+                                        endMs = map.getLong(WearSyncContract.KEY_WORKOUT_END_MS, 0L),
+                                        durationSec = map.getLong(WearSyncContract.KEY_WORKOUT_DURATION_SEC, 0L),
+                                        calories = map.getDouble(WearSyncContract.KEY_WORKOUT_CALORIES, 0.0),
+                                        distanceMeters = map.getDouble(WearSyncContract.KEY_WORKOUT_DISTANCE, 0.0),
+                                        avgHrBpm = if (map.containsKey(WearSyncContract.KEY_WORKOUT_AVG_HR)) map.getDouble(WearSyncContract.KEY_WORKOUT_AVG_HR) else null,
+                                        steps = map.getLong(WearSyncContract.KEY_WORKOUT_STEPS, 0L)
+                                    )
+                                )
+                                if (rowId > 0L) imported = true
                             }
                         }
                         SteadfastLogger.i("WEAR_PULL", "DataClient items=$totalItems, importedNew=$imported")
@@ -280,9 +309,13 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
         val now = System.currentTimeMillis()
         val sevenDaysAgo = now - 7L * 24 * 3600_000L
         val oneDayAgo = now - 24L * 3600_000L
+        val startOfTodayMs = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
         val cravings = db.getRecentCravings(sevenDaysAgo)
         val meals = db.getRecentMeals(oneDayAgo)
+        val workouts7d = db.getRecentWorkouts(sevenDaysAgo)
+        val waterToday = db.getWaterTotalSince(startOfTodayMs)
+        val weights = db.getRecentWeights()
         val lastBalancedMealMs = db.getLastBalancedMealMs()
         val watchSignal = db.getLatestWatchSignal()
         val watchStats = prefs.loadWatchDailyStats()
@@ -324,6 +357,15 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
             lastBalancedMealMs = lastBalancedMealMs
         )
 
+        val readiness = HealthMath.computeReadinessScore(
+            sleepMinutes = effectiveHealth?.sleepMinutes,
+            restingHrBpm = watchStats?.restingHrBpm ?: healthResult?.baselineRestingHr,
+            stepsToday = totalWatchSteps.takeIf { it > 0L } ?: (effectiveHealth?.steps ?: 0L),
+            activeMinutes = watchStats?.activeMinutes ?: 0,
+            waterMlToday = waterToday,
+            sugarFreeDays = streak.sugarFreeDays
+        )
+
         val highRisk = risk.tier == RiskTier.HIGH || risk.tier == RiskTier.CRITICAL
         prefs.currentRiskHigh = highRisk
         prefs.youtubeRestrictedActive = risk.shouldForceYoutubeRestricted
@@ -335,8 +377,12 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 streak = streak,
                 healthResult = healthResult,
                 risk = risk,
+                readiness = readiness,
                 cravings7d = cravings,
                 meals24h = meals,
+                workouts7d = workouts7d,
+                waterMlToday = waterToday,
+                weights = weights,
                 unlockState = sm.state,
                 unlockRemainingMs = sm.remainingMs,
                 vpnActive = prefs.vpnEnabledDesired,
@@ -349,6 +395,24 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 logLines = SteadfastLogger.readLines(getApplication())
             )
         }
+    }
+
+    fun addWater(amountMl: Int) {
+        db.insertWater(amountMl)
+        recomputeState()
+    }
+
+    fun logWeight(weightKg: Double, bodyFatPct: Double?, note: String) {
+        if (weightKg <= 0.0) return
+        db.insertWeight(
+            BodyWeightEntry(
+                timestampMs = System.currentTimeMillis(),
+                weightKg = weightKg,
+                bodyFatPct = bodyFatPct,
+                note = note.trim()
+            )
+        )
+        recomputeState()
     }
 
     fun logCraving(category: CravingCategory, intensity: Int, note: String, resisted: Boolean) {
@@ -461,7 +525,12 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
         val prompt = AiSummaryBuilder.buildGeminiCoachingPrompt(
             streak = s.streak,
             risk = s.risk,
+            readiness = s.readiness,
             health = s.healthResult?.todaySnapshot,
+            watchStats = s.watchDailyStats,
+            workouts7d = s.workouts7d,
+            waterMlToday = s.waterMlToday,
+            latestWeight = s.weights.firstOrNull(),
             avgSleep7dMin = s.healthResult?.avgSleepMinutes7d,
             cravings7d = s.cravings7d,
             meals24h = s.meals24h
@@ -484,7 +553,12 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
             options = s.exportOptions,
             streak = s.streak,
             risk = s.risk,
+            readiness = s.readiness,
             health = s.healthResult?.todaySnapshot,
+            watchStats = s.watchDailyStats,
+            workouts7d = s.workouts7d,
+            waterMlToday = s.waterMlToday,
+            latestWeight = s.weights.firstOrNull(),
             cravings7d = s.cravings7d,
             meals24h = s.meals24h
         )

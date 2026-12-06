@@ -21,6 +21,7 @@ import com.steadfast.core.RiskTier
 import com.steadfast.core.StreakInfo
 import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WatchSignal
+import com.steadfast.core.WatchWorkoutRecord
 import com.steadfast.core.WearSyncContract
 import java.time.LocalDate
 import java.time.LocalTime
@@ -115,12 +116,36 @@ class SteadfastWearListenerService : WearableListenerService() {
                         avgHrBpm = if (map.containsKey(WearSyncContract.KEY_AVG_HR_BPM)) map.getDouble(WearSyncContract.KEY_AVG_HR_BPM) else null,
                         restingHrBpm = if (map.containsKey(WearSyncContract.KEY_RESTING_HR_BPM)) map.getDouble(WearSyncContract.KEY_RESTING_HR_BPM) else null,
                         minHrBpm = if (map.containsKey(WearSyncContract.KEY_MIN_HR_BPM)) map.getDouble(WearSyncContract.KEY_MIN_HR_BPM) else null,
-                        maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null
+                        maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null,
+                        floorsDaily = map.getDouble(WearSyncContract.KEY_FLOORS_DAILY, 0.0),
+                        activeMinutes = map.getInt(WearSyncContract.KEY_ACTIVE_MINUTES, 0),
+                        zoneFatBurnMin = map.getInt(WearSyncContract.KEY_ZONE_FAT_BURN_MIN, 0),
+                        zoneCardioMin = map.getInt(WearSyncContract.KEY_ZONE_CARDIO_MIN, 0),
+                        zonePeakMin = map.getInt(WearSyncContract.KEY_ZONE_PEAK_MIN, 0)
                     )
                     prefs.saveWatchDailyStats(stats)
                     SteadfastLogger.i(
                         "WEAR_RX",
-                        "Received WATCH_DAILY_STATS: steps=$steps, kcal=${kcal.toInt()}, dist=${dist.toInt()}m, sleepMin=$sleepMin, state=$state"
+                        "Received WATCH_DAILY_STATS: steps=$steps, kcal=${kcal.toInt()}, floors=${stats.floorsDaily}, active=${stats.activeMinutes}m, state=$state"
+                    )
+                    updated = true
+                }
+
+                WearSyncContract.PATH_WORKOUT_COMPLETED -> {
+                    val workout = WatchWorkoutRecord(
+                        workoutType = map.getString(WearSyncContract.KEY_WORKOUT_TYPE, "Workout"),
+                        startMs = map.getLong(WearSyncContract.KEY_WORKOUT_START_MS, System.currentTimeMillis()),
+                        endMs = map.getLong(WearSyncContract.KEY_WORKOUT_END_MS, System.currentTimeMillis()),
+                        durationSec = map.getLong(WearSyncContract.KEY_WORKOUT_DURATION_SEC, 0L),
+                        calories = map.getDouble(WearSyncContract.KEY_WORKOUT_CALORIES, 0.0),
+                        distanceMeters = map.getDouble(WearSyncContract.KEY_WORKOUT_DISTANCE, 0.0),
+                        avgHrBpm = if (map.containsKey(WearSyncContract.KEY_WORKOUT_AVG_HR)) map.getDouble(WearSyncContract.KEY_WORKOUT_AVG_HR) else null,
+                        steps = map.getLong(WearSyncContract.KEY_WORKOUT_STEPS, 0L)
+                    )
+                    db.insertWorkoutIfNew(workout)
+                    SteadfastLogger.i(
+                        "WEAR_RX",
+                        "Saved WATCH workout: ${workout.workoutType} (${workout.durationSec / 60}m, ${workout.calories.toInt()} kcal)"
                     )
                     updated = true
                 }

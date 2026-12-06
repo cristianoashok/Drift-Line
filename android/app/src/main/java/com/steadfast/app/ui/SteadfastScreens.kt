@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -18,6 +19,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -36,9 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.steadfast.core.CravingCategory
+import com.steadfast.core.HealthMath
 import com.steadfast.core.RiskTier
 import com.steadfast.core.UnlockState
 import java.time.Instant
@@ -55,6 +59,7 @@ fun DashboardTab(
     onOpenHealthConnect: () -> Unit,
     onInstallHealthConnect: () -> Unit,
     onRefreshHealth: () -> Unit,
+    onAddWater: (Int) -> Unit,
     onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit,
     onStartUrgeSurf: () -> Unit,
     onStopUrgeSurf: () -> Unit
@@ -103,6 +108,25 @@ fun DashboardTab(
                     }
                     if (state.risk.shouldPauseDeliveryApps) {
                         Text("Delivery-app guard active at this risk tier.", fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        // Daily Readiness / Energy Score Card
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Daily Readiness: ${state.readiness.score}/100 (${state.readiness.label})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    state.readiness.highlights.take(3).forEach { h ->
+                        Text("• $h", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -185,8 +209,9 @@ fun DashboardTab(
                     val watchSig = state.latestWatchSignal
                     if (watchSig != null) {
                         val stateStr = if (watchSig.isMovingOrExercising) "Moving" else "Sedentary"
+                        val zoneStr = HealthMath.classifyHrZone(watchSig.heartRateBpm).label
                         Text(
-                            "Live Watch HR: ${watchSig.heartRateBpm.toInt()} bpm ($stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
+                            "Live Watch HR: ${watchSig.heartRateBpm.toInt()} bpm ($zoneStr • $stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
@@ -212,7 +237,9 @@ fun DashboardTab(
                             fontWeight = FontWeight.SemiBold
                         )
                         val distKm = "%.2f".format(wStats.distanceMetersDaily / 1000.0)
-                        Text("Watch Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • State: ${wStats.activityState}")
+                        val floorsStr = "%.1f".format(wStats.floorsDaily)
+                        Text("Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • $floorsStr floors • ${wStats.activeMinutes}m active")
+                        Text("Watch State: ${wStats.activityState}")
                         val watchAvgHr = wStats.avgHrBpm
                         val watchRestHr = wStats.restingHrBpm
                         val watchMinHr = wStats.minHrBpm
@@ -225,6 +252,10 @@ fun DashboardTab(
                             } else ""
                             Text("Watch HR Summary: Avg $avgStr • Rest $restStr bpm$rangeStr")
                         }
+                        Text(
+                            "HR Zones: Fat Burn ${wStats.zoneFatBurnMin}m • Cardio ${wStats.zoneCardioMin}m • Peak ${wStats.zonePeakMin}m",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         val watchSleep = wStats.sleepMinutesEstimated
                         if (watchSleep != null) {
                             Text("Sleep (Watch Core): ${watchSleep / 60}h ${watchSleep % 60}m")
@@ -235,6 +266,17 @@ fun DashboardTab(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    if (state.workouts7d.isNotEmpty()) {
+                        Text("Recent Watch Workouts:", fontWeight = FontWeight.Medium)
+                        state.workouts7d.take(3).forEach { w ->
+                            val mins = (w.durationSec / 60L).coerceAtLeast(1L)
+                            val hrText = w.avgHrBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
+                            Text(
+                                "• ${w.workoutType} (${mins}m • ${w.calories.toInt()} kcal$hrText)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     }
                     if (hr == null || !hr.hasPermissions) {
                         Text(
@@ -277,6 +319,42 @@ fun DashboardTab(
                 }
             }
         }
+
+        // Hydration & Body Quick Card
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Hydration & Body", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Water today: ${state.waterMlToday} / 2500 ml")
+                    LinearProgressIndicator(
+                        progress = { (state.waterMlToday / 2500f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onAddWater(250) }, modifier = Modifier.weight(1f)) {
+                            Text("+250 ml")
+                        }
+                        OutlinedButton(onClick = { onAddWater(500) }, modifier = Modifier.weight(1f)) {
+                            Text("+500 ml")
+                        }
+                    }
+                    val latestWeight = state.weights.firstOrNull()
+                    if (latestWeight != null) {
+                        val bfStr = latestWeight.bodyFatPct?.let { " • ${"%.1f".format(it)}% body fat" } ?: ""
+                        Text(
+                            "Latest Weight: ${"%.1f".format(latestWeight.weightKg)} kg$bfStr",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            "Log your weight & body fat in the Health tab.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
     }
 
     if (showCravingDialog) {
@@ -293,17 +371,100 @@ fun DashboardTab(
 @Composable
 fun CravingsAndMealsTab(
     state: SteadfastUiState,
+    onAddWater: (Int) -> Unit,
+    onLogWeight: (Double, Double?, String) -> Unit,
     onLogMeal: (String, Boolean) -> Unit,
     onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit
 ) {
     var mealDesc by remember { mutableStateOf("") }
     var balanced by remember { mutableStateOf(true) }
+    var weightInput by remember { mutableStateOf("") }
+    var bodyFatInput by remember { mutableStateOf("") }
+    var useLbs by remember { mutableStateOf(false) }
     var showCravingDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Hydration Tracker Card
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Hydration Tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Today: ${state.waterMlToday} / 2500 ml")
+                    LinearProgressIndicator(
+                        progress = { (state.waterMlToday / 2500f).coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onAddWater(250) }, modifier = Modifier.weight(1f)) {
+                            Text("+250 ml (Cup)")
+                        }
+                        OutlinedButton(onClick = { onAddWater(500) }, modifier = Modifier.weight(1f)) {
+                            Text("+500 ml (Bottle)")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Body & Weight Card
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Body & Weight", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = !useLbs, onClick = { useLbs = false }, label = { Text("kg") })
+                            FilterChip(selected = useLbs, onClick = { useLbs = true }, label = { Text("lbs") })
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = weightInput,
+                            onValueChange = { weightInput = it },
+                            label = { Text(if (useLbs) "Weight (lbs)" else "Weight (kg)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = bodyFatInput,
+                            onValueChange = { bodyFatInput = it },
+                            label = { Text("Body Fat % (opt)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val rawVal = weightInput.toDoubleOrNull()
+                            if (rawVal != null && rawVal > 0.0) {
+                                val kg = if (useLbs) rawVal * 0.45359237 else rawVal
+                                val bf = bodyFatInput.toDoubleOrNull()
+                                onLogWeight(kg, bf, "")
+                                weightInput = ""
+                                bodyFatInput = ""
+                            }
+                        },
+                        enabled = weightInput.toDoubleOrNull()?.let { it > 0.0 } == true
+                    ) {
+                        Text("Save Weight")
+                    }
+                    state.weights.take(3).forEach { w ->
+                        val displayVal = if (useLbs) "%.1f lbs".format(w.weightKg / 0.45359237) else "%.1f kg".format(w.weightKg)
+                        val bfStr = w.bodyFatPct?.let { " • ${"%.1f".format(it)}% BF" } ?: ""
+                        Text(
+                            "${shortTimeFmt.format(Instant.ofEpochMilli(w.timestampMs))}: $displayVal$bfStr",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -353,6 +514,28 @@ fun CravingsAndMealsTab(
                         )
                         Text(shortTimeFmt.format(Instant.ofEpochMilli(c.timestampMs)), style = MaterialTheme.typography.bodySmall)
                         if (c.triggerNote.isNotBlank()) Text("Trigger: ${c.triggerNote}")
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text("Watch Workouts (7d)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (state.workouts7d.isEmpty()) {
+            item { Text("No workouts recorded on the watch yet. Start Walk/Run/Strength on your Galaxy Watch 7.") }
+        } else {
+            items(state.workouts7d) { w ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        val mins = (w.durationSec / 60L).coerceAtLeast(1L)
+                        val hrStr = w.avgHrBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
+                        Text("${w.workoutType} • ${mins}m • ${w.calories.toInt()} kcal$hrStr", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${shortTimeFmt.format(Instant.ofEpochMilli(w.startMs))} • ${w.steps} steps • ${"%.2f".format(w.distanceMeters / 1000.0)} km",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                     }
                 }
             }

@@ -139,6 +139,11 @@ class SteadfastPrefs(context: Context) {
             putLong(KEY_WATCH_STEPS, stats.stepsDaily)
             putFloat(KEY_WATCH_CALORIES, stats.caloriesDaily.toFloat())
             putFloat(KEY_WATCH_DISTANCE, stats.distanceMetersDaily.toFloat())
+            putFloat(KEY_WATCH_FLOORS, stats.floorsDaily.toFloat())
+            putInt(KEY_WATCH_ACTIVE_MIN, stats.activeMinutes)
+            putInt(KEY_WATCH_ZONE_FB, stats.zoneFatBurnMin)
+            putInt(KEY_WATCH_ZONE_CARDIO, stats.zoneCardioMin)
+            putInt(KEY_WATCH_ZONE_PEAK, stats.zonePeakMin)
             putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
             putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
             val avg = stats.avgHrBpm
@@ -169,7 +174,12 @@ class SteadfastPrefs(context: Context) {
             avgHrBpm = if (prefs.contains(KEY_WATCH_AVG_HR)) prefs.getFloat(KEY_WATCH_AVG_HR, 0f).toDouble() else null,
             restingHrBpm = if (prefs.contains(KEY_WATCH_REST_HR)) prefs.getFloat(KEY_WATCH_REST_HR, 0f).toDouble() else null,
             minHrBpm = if (prefs.contains(KEY_WATCH_MIN_HR)) prefs.getFloat(KEY_WATCH_MIN_HR, 0f).toDouble() else null,
-            maxHrBpm = if (prefs.contains(KEY_WATCH_MAX_HR)) prefs.getFloat(KEY_WATCH_MAX_HR, 0f).toDouble() else null
+            maxHrBpm = if (prefs.contains(KEY_WATCH_MAX_HR)) prefs.getFloat(KEY_WATCH_MAX_HR, 0f).toDouble() else null,
+            floorsDaily = prefs.getFloat(KEY_WATCH_FLOORS, 0f).toDouble(),
+            activeMinutes = prefs.getInt(KEY_WATCH_ACTIVE_MIN, 0),
+            zoneFatBurnMin = prefs.getInt(KEY_WATCH_ZONE_FB, 0),
+            zoneCardioMin = prefs.getInt(KEY_WATCH_ZONE_CARDIO, 0),
+            zonePeakMin = prefs.getInt(KEY_WATCH_ZONE_PEAK, 0)
         )
     }
 
@@ -216,6 +226,11 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_WATCH_STEPS = "watch_steps_daily"
         private const val KEY_WATCH_CALORIES = "watch_calories_daily"
         private const val KEY_WATCH_DISTANCE = "watch_distance_daily"
+        private const val KEY_WATCH_FLOORS = "watch_floors_daily"
+        private const val KEY_WATCH_ACTIVE_MIN = "watch_active_min"
+        private const val KEY_WATCH_ZONE_FB = "watch_zone_fb"
+        private const val KEY_WATCH_ZONE_CARDIO = "watch_zone_cardio"
+        private const val KEY_WATCH_ZONE_PEAK = "watch_zone_peak"
         private const val KEY_WATCH_SLEEP_MIN = "watch_sleep_min"
         private const val KEY_WATCH_ACTIVITY_STATE = "watch_activity_state"
         private const val KEY_WATCH_AVG_HR = "watch_avg_hr"

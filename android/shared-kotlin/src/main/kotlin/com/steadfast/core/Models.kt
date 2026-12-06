@@ -13,6 +13,14 @@ enum class RiskTier(val minScore: Int) {
     CRITICAL(75)
 }
 
+enum class HrZone(val label: String) {
+    REST("Rest"),
+    WARM_UP("Warm-up"),
+    FAT_BURN("Fat Burn"),
+    CARDIO("Cardio"),
+    PEAK("Peak")
+}
+
 data class CravingEntry(
     val id: Long = 0L,
     val timestampMs: Long,
@@ -68,7 +76,38 @@ data class WatchDailyStats(
     val avgHrBpm: Double? = null,
     val restingHrBpm: Double? = null,
     val minHrBpm: Double? = null,
-    val maxHrBpm: Double? = null
+    val maxHrBpm: Double? = null,
+    val floorsDaily: Double = 0.0,
+    val activeMinutes: Int = 0,
+    val zoneFatBurnMin: Int = 0,
+    val zoneCardioMin: Int = 0,
+    val zonePeakMin: Int = 0
+)
+
+data class WatchWorkoutRecord(
+    val id: Long = 0L,
+    val workoutType: String,
+    val startMs: Long,
+    val endMs: Long,
+    val durationSec: Long,
+    val calories: Double,
+    val distanceMeters: Double,
+    val avgHrBpm: Double?,
+    val steps: Long
+)
+
+data class BodyWeightEntry(
+    val id: Long = 0L,
+    val timestampMs: Long,
+    val weightKg: Double,
+    val bodyFatPct: Double? = null,
+    val note: String = ""
+)
+
+data class ReadinessScore(
+    val score: Int,
+    val label: String,
+    val highlights: List<String>
 )
 
 data class StreakInfo(

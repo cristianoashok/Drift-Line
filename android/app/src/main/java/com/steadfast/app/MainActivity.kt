@@ -80,8 +80,8 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = state.selectedTab == 1,
                                 onClick = { viewModel.selectTab(1) },
-                                icon = { Icon(Icons.Default.List, contentDescription = "Log") },
-                                label = { Text("Cravings") }
+                                icon = { Icon(Icons.Default.List, contentDescription = "Health") },
+                                label = { Text("Health") }
                             )
                             NavigationBarItem(
                                 selected = state.selectedTab == 2,
@@ -118,12 +118,15 @@ class MainActivity : ComponentActivity() {
                                     runCatching { startActivity(viewModel.healthRepo.buildInstallHealthConnectIntent()) }
                                 },
                                 onRefreshHealth = { viewModel.refreshAll() },
+                                onAddWater = viewModel::addWater,
                                 onLogCraving = viewModel::logCraving,
                                 onStartUrgeSurf = viewModel::startUrgeSurfing,
                                 onStopUrgeSurf = viewModel::stopUrgeSurfing
                             )
                             1 -> CravingsAndMealsTab(
                                 state = state,
+                                onAddWater = viewModel::addWater,
+                                onLogWeight = viewModel::logWeight,
                                 onLogMeal = viewModel::logMeal,
                                 onLogCraving = viewModel::logCraving
                             )

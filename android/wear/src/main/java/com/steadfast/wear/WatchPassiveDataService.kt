@@ -10,8 +10,8 @@ import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.WearSyncContract
 
 /**
- * Receives background STEPS_DAILY, CALORIES_DAILY, DISTANCE_DAILY, HEART_RATE_BPM,
- * and sleep/activity state directly from the Galaxy Watch 7's core Health Services.
+ * Receives background STEPS_DAILY, CALORIES_DAILY, DISTANCE_DAILY, FLOORS_DAILY,
+ * HEART_RATE_BPM, and sleep/activity state directly from the Galaxy Watch 7's core Health Services.
  */
 class WatchPassiveDataService : PassiveListenerService() {
 
@@ -21,9 +21,10 @@ class WatchPassiveDataService : PassiveListenerService() {
         val steps = dataPoints.getData(DataType.STEPS_DAILY).maxByOrNull { it.value }?.value
         val calories = dataPoints.getData(DataType.CALORIES_DAILY).maxByOrNull { it.value }?.value
         val distance = dataPoints.getData(DataType.DISTANCE_DAILY).maxByOrNull { it.value }?.value
+        val floors = dataPoints.getData(DataType.FLOORS_DAILY).maxByOrNull { it.value }?.value
 
-        if (steps != null || calories != null || distance != null) {
-            store.updateMetrics(steps, calories, distance)
+        if (steps != null || calories != null || distance != null || floors != null) {
+            store.updateMetrics(steps, calories, distance, floors)
             store.publishToPhone(this)
         }
 

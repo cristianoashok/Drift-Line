@@ -13,11 +13,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,6 +34,7 @@ import androidx.concurrent.futures.await
 import androidx.core.content.ContextCompat
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.PassiveListenerConfig
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -47,6 +50,7 @@ import androidx.wear.compose.material.TitleCard
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.CravingCategory
+import com.steadfast.core.HealthMath
 import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
@@ -55,15 +59,18 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Galaxy Watch 7 (Wear OS) full standalone Health + Urge Shield dashboard:
- * - Calculates live HR, Avg HR, Resting HR (sedentary), Min/Max HR
- * - Tracks live Steps, Calories, Distance, Activity State, and Overnight Sleep
- * - Streams all calculated stats + live signals directly to the Phone Hub
+ * Galaxy Watch 7 (Wear OS) full Health & Urge Shield app:
+ * - Heart Rate (live, avg, resting, min-max, HR zones)
+ * - Steps, Floors, Calories, Distance, Active Minutes
+ * - Overnight Sleep detection
+ * - Live Workouts via ExerciseClient (Walk, Run, Cycling, Strength)
+ * - Craving SOS / Sugar Urge 90s breathing timer & Phone sync
  */
 class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     private lateinit var sensorManager: SensorManager
     private lateinit var healthStore: WatchHealthStore
+    private lateinit var workoutManager: WatchWorkoutManager
     private var hrSensor: Sensor? = null
     private var accelSensor: Sensor? = null
     private var stepCounterSensor: Sensor? = null
@@ -98,6 +105,8 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         healthStore = WatchHealthStore(this)
+        workoutManager = WatchWorkoutManager(this)
+        workoutManager.ensureCallback()
         watchStats = healthStore.currentStats()
 
         sensorManager = getSystemService(SensorManager::class.java)
@@ -130,9 +139,11 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
         setContent {
             MaterialTheme {
+                val workoutUi by workoutManager.uiState.collectAsState()
                 WearDashboardScreen(
                     liveHrBpm = liveHrBpm,
                     stats = watchStats ?: healthStore.currentStats(),
+                    workoutUi = workoutUi,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
                     activityGranted = activityGranted,
@@ -148,6 +159,18 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     },
                     onRequestBgSensorPermission = {
                         checkAndRequestBgSensor()
+                    },
+                    onStartWorkout = { type, label ->
+                        lifecycleScope.launch { workoutManager.startWorkout(type, label) }
+                    },
+                    onTogglePauseWorkout = {
+                        lifecycleScope.launch { workoutManager.togglePause() }
+                    },
+                    onEndWorkout = {
+                        lifecycleScope.launch {
+                            workoutManager.endWorkout()
+                            watchStats = healthStore.currentStats()
+                        }
                     },
                     onSyncNow = {
                         watchStats = healthStore.currentStats()
@@ -202,6 +225,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     DataType.STEPS_DAILY,
                     DataType.CALORIES_DAILY,
                     DataType.DISTANCE_DAILY,
+                    DataType.FLOORS_DAILY,
                     DataType.HEART_RATE_BPM
                 ).filter { it in supported }.toSet()
 
@@ -299,6 +323,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 private fun WearDashboardScreen(
     liveHrBpm: Double,
     stats: WatchDailyStats,
+    workoutUi: ActiveWorkoutUi,
     isMoving: Boolean,
     sensorGranted: Boolean,
     activityGranted: Boolean,
@@ -306,6 +331,9 @@ private fun WearDashboardScreen(
     syncStatus: String,
     onRequestFgPermissions: () -> Unit,
     onRequestBgSensorPermission: () -> Unit,
+    onStartWorkout: (ExerciseType, String) -> Unit,
+    onTogglePauseWorkout: () -> Unit,
+    onEndWorkout: () -> Unit,
     onSyncNow: () -> Unit,
     onCravingTap: (CravingCategory) -> Unit
 ) {
@@ -375,7 +403,43 @@ private fun WearDashboardScreen(
                 }
             }
 
-            // Heart Rate Calculation Card
+            // Active Workout Banner or Workout Quick-Launch
+            if (workoutUi.isActive) {
+                item {
+                    TitleCard(
+                        onClick = onTogglePauseWorkout,
+                        title = {
+                            val mins = workoutUi.elapsedSec / 60
+                            val secs = workoutUi.elapsedSec % 60
+                            Text("${workoutUi.title} • %02d:%02d".format(mins, secs))
+                        }
+                    ) {
+                        val hrText = if (workoutUi.hrBpm > 0.0) "${workoutUi.hrBpm.toInt()} bpm" else "..."
+                        Text("HR: $hrText • ${workoutUi.calories.toInt()} kcal")
+                        Text("${workoutUi.steps} steps • ${workoutUi.distanceMeters.toInt()} m")
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = onTogglePauseWorkout,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.secondaryButtonColors()
+                        ) {
+                            Text(if (workoutUi.isPaused) "Resume" else "Pause")
+                        }
+                        Button(
+                            onClick = onEndWorkout,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.primaryButtonColors()
+                        ) {
+                            Text("End")
+                        }
+                    }
+                }
+            }
+
+            // Heart Rate + Zones Card
             item {
                 TitleCard(
                     onClick = onSyncNow,
@@ -384,17 +448,18 @@ private fun WearDashboardScreen(
                         Text("Heart Rate • $liveStr")
                     }
                 ) {
+                    val zoneLabel = if (liveHrBpm > 0.0) HealthMath.classifyHrZone(liveHrBpm).label else "—"
                     val avg = stats.avgHrBpm?.toInt()?.toString() ?: "?"
                     val rest = stats.restingHrBpm?.toInt()?.toString() ?: "?"
                     val min = stats.minHrBpm?.toInt()?.toString() ?: "?"
                     val max = stats.maxHrBpm?.toInt()?.toString() ?: "?"
-                    Text("State: ${if (isMoving) "Moving" else "Resting"}")
-                    Text("Avg: $avg | Rest: $rest bpm")
-                    Text("Min-Max: $min-$max bpm")
+                    Text("Zone: $zoneLabel • ${if (isMoving) "Moving" else "Resting"}")
+                    Text("Avg $avg • Rest $rest • $min–$max bpm")
+                    Text("Zones (m): Burn ${stats.zoneFatBurnMin} | Card ${stats.zoneCardioMin} | Peak ${stats.zonePeakMin}")
                 }
             }
 
-            // Steps, Calories, Distance Card
+            // Steps, Floors, Calories, Distance Card
             item {
                 TitleCard(
                     onClick = onSyncNow,
@@ -402,7 +467,8 @@ private fun WearDashboardScreen(
                 ) {
                     val distKm = "%.2f".format(stats.distanceMetersDaily / 1000.0)
                     Text("${stats.caloriesDaily.toInt()} kcal • $distKm km")
-                    Text("Activity: ${stats.activityState}")
+                    Text("Floors: ${"%.1f".format(stats.floorsDaily)} • Active: ${stats.activeMinutes}m")
+                    Text("State: ${stats.activityState}")
                 }
             }
 
@@ -415,6 +481,48 @@ private fun WearDashboardScreen(
                     val sleepMin = stats.sleepMinutesEstimated
                     val sleepStr = if (sleepMin != null) "${sleepMin / 60}h ${sleepMin % 60}m" else "Tracking overnight"
                     Text(sleepStr)
+                }
+            }
+
+            // Start Workout Buttons (when not in an active workout)
+            if (!workoutUi.isActive) {
+                item {
+                    if (workoutUi.statusNote.isNotBlank()) {
+                        Text(
+                            workoutUi.statusNote,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.caption2,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { onStartWorkout(ExerciseType.WALKING, "Walk") },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.secondaryButtonColors()
+                        ) { Text("Walk") }
+                        Button(
+                            onClick = { onStartWorkout(ExerciseType.RUNNING, "Run") },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.secondaryButtonColors()
+                        ) { Text("Run") }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = { onStartWorkout(ExerciseType.STRENGTH_TRAINING, "Strength") },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.secondaryButtonColors()
+                        ) { Text("Strength") }
+                        Button(
+                            onClick = { onStartWorkout(ExerciseType.BIKING, "Bike") },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.secondaryButtonColors()
+                        ) { Text("Bike") }
+                    }
                 }
             }
 

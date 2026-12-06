@@ -4,10 +4,12 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.steadfast.core.BodyWeightEntry
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.CravingEntry
 import com.steadfast.core.MealCheckIn
 import com.steadfast.core.WatchSignal
+import com.steadfast.core.WatchWorkoutRecord
 
 class SteadfastDbHelper(context: Context) :
     SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
@@ -15,7 +17,7 @@ class SteadfastDbHelper(context: Context) :
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
-            CREATE TABLE cravings (
+            CREATE TABLE IF NOT EXISTS cravings (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp_ms INTEGER NOT NULL,
                 category TEXT NOT NULL,
@@ -27,7 +29,7 @@ class SteadfastDbHelper(context: Context) :
         )
         db.execSQL(
             """
-            CREATE TABLE meals (
+            CREATE TABLE IF NOT EXISTS meals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp_ms INTEGER NOT NULL,
                 description TEXT NOT NULL,
@@ -37,7 +39,7 @@ class SteadfastDbHelper(context: Context) :
         )
         db.execSQL(
             """
-            CREATE TABLE watch_signals (
+            CREATE TABLE IF NOT EXISTS watch_signals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp_ms INTEGER NOT NULL,
                 heart_rate_bpm REAL NOT NULL,
@@ -47,13 +49,51 @@ class SteadfastDbHelper(context: Context) :
             )
             """.trimIndent()
         )
+        createHealthTables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS cravings")
-        db.execSQL("DROP TABLE IF EXISTS meals")
-        db.execSQL("DROP TABLE IF EXISTS watch_signals")
-        onCreate(db)
+        if (oldVersion < 2) {
+            createHealthTables(db)
+        }
+    }
+
+    private fun createHealthTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS workouts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                workout_type TEXT NOT NULL,
+                start_ms INTEGER NOT NULL UNIQUE,
+                end_ms INTEGER NOT NULL,
+                duration_sec INTEGER NOT NULL,
+                calories REAL NOT NULL,
+                distance_meters REAL NOT NULL,
+                avg_hr_bpm REAL,
+                steps INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS water_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp_ms INTEGER NOT NULL,
+                amount_ml INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS weight_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                timestamp_ms INTEGER NOT NULL,
+                weight_kg REAL NOT NULL,
+                body_fat_pct REAL,
+                note TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     fun insertCraving(entry: CravingEntry): Long {
@@ -155,8 +195,93 @@ class SteadfastDbHelper(context: Context) :
         }
     }
 
+    fun insertWorkoutIfNew(workout: WatchWorkoutRecord): Long {
+        val values = ContentValues().apply {
+            put("workout_type", workout.workoutType)
+            put("start_ms", workout.startMs)
+            put("end_ms", workout.endMs)
+            put("duration_sec", workout.durationSec)
+            put("calories", workout.calories)
+            put("distance_meters", workout.distanceMeters)
+            val avgHr = workout.avgHrBpm
+            if (avgHr != null) put("avg_hr_bpm", avgHr) else putNull("avg_hr_bpm")
+            put("steps", workout.steps)
+        }
+        return writableDatabase.insertWithOnConflict("workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun getRecentWorkouts(sinceMs: Long, limit: Int = 30): List<WatchWorkoutRecord> {
+        val result = mutableListOf<WatchWorkoutRecord>()
+        readableDatabase.rawQuery(
+            "SELECT id, workout_type, start_ms, end_ms, duration_sec, calories, distance_meters, avg_hr_bpm, steps FROM workouts WHERE start_ms >= ? ORDER BY start_ms DESC LIMIT ?",
+            arrayOf(sinceMs.toString(), limit.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += WatchWorkoutRecord(
+                    id = cursor.getLong(0),
+                    workoutType = cursor.getString(1),
+                    startMs = cursor.getLong(2),
+                    endMs = cursor.getLong(3),
+                    durationSec = cursor.getLong(4),
+                    calories = cursor.getDouble(5),
+                    distanceMeters = cursor.getDouble(6),
+                    avgHrBpm = if (cursor.isNull(7)) null else cursor.getDouble(7),
+                    steps = cursor.getLong(8)
+                )
+            }
+        }
+        return result
+    }
+
+    fun insertWater(amountMl: Int, timestampMs: Long = System.currentTimeMillis()): Long {
+        val values = ContentValues().apply {
+            put("timestamp_ms", timestampMs)
+            put("amount_ml", amountMl)
+        }
+        return writableDatabase.insert("water_logs", null, values)
+    }
+
+    fun getWaterTotalSince(sinceMs: Long): Int {
+        readableDatabase.rawQuery(
+            "SELECT COALESCE(SUM(amount_ml), 0) FROM water_logs WHERE timestamp_ms >= ?",
+            arrayOf(sinceMs.toString())
+        ).use { cursor ->
+            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    }
+
+    fun insertWeight(entry: BodyWeightEntry): Long {
+        val values = ContentValues().apply {
+            put("timestamp_ms", entry.timestampMs)
+            put("weight_kg", entry.weightKg)
+            val bf = entry.bodyFatPct
+            if (bf != null) put("body_fat_pct", bf) else putNull("body_fat_pct")
+            put("note", entry.note)
+        }
+        return writableDatabase.insert("weight_logs", null, values)
+    }
+
+    fun getRecentWeights(limit: Int = 20): List<BodyWeightEntry> {
+        val result = mutableListOf<BodyWeightEntry>()
+        readableDatabase.rawQuery(
+            "SELECT id, timestamp_ms, weight_kg, body_fat_pct, note FROM weight_logs ORDER BY timestamp_ms DESC LIMIT ?",
+            arrayOf(limit.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                result += BodyWeightEntry(
+                    id = cursor.getLong(0),
+                    timestampMs = cursor.getLong(1),
+                    weightKg = cursor.getDouble(2),
+                    bodyFatPct = if (cursor.isNull(3)) null else cursor.getDouble(3),
+                    note = cursor.getString(4)
+                )
+            }
+        }
+        return result
+    }
+
     companion object {
         private const val DB_NAME = "steadfast.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
     }
 }

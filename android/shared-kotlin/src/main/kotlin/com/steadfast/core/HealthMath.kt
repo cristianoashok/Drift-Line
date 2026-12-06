@@ -6,13 +6,10 @@ data class HeartRateSamplePoint(
 )
 
 /**
- * Pure interval and heart-rate math shared across Health Connect repository & unit tests.
+ * Pure interval, heart-rate zone, and Readiness/Energy math shared across modules & unit tests.
  */
 object HealthMath {
 
-    /**
-     * Merges overlapping [startMs, endMs] intervals and returns total covered duration in milliseconds.
-     */
     fun mergedDurationMs(intervals: List<Pair<Long, Long>>): Long {
         val valid = intervals
             .filter { it.second > it.first }
@@ -37,9 +34,6 @@ object HealthMath {
         return total
     }
 
-    /**
-     * Computes net sleep minutes from merged sleep intervals minus merged awake-stage intervals.
-     */
     fun netSleepMinutes(
         sleepIntervals: List<Pair<Long, Long>>,
         awakeIntervals: List<Pair<Long, Long>>
@@ -50,9 +44,6 @@ object HealthMath {
         return ((sleepMs - awakeMs) / 60_000L).toInt()
     }
 
-    /**
-     * Splits heart rate samples into (restingOrNormal, duringWorkout) based on exercise windows.
-     */
     fun splitHeartRateSamples(
         samples: List<HeartRateSamplePoint>,
         exerciseWindows: List<Pair<Long, Long>>
@@ -66,5 +57,99 @@ object HealthMath {
             if (inExercise) workout += sample.bpm else resting += sample.bpm
         }
         return resting to workout
+    }
+
+    fun classifyHrZone(bpm: Double, ageYears: Int = 30): HrZone {
+        val maxHr = (220 - ageYears.coerceIn(15, 90)).toDouble()
+        val pct = bpm / maxHr
+        return when {
+            pct >= 0.85 -> HrZone.PEAK
+            pct >= 0.70 -> HrZone.CARDIO
+            pct >= 0.55 -> HrZone.FAT_BURN
+            pct >= 0.45 -> HrZone.WARM_UP
+            else -> HrZone.REST
+        }
+    }
+
+    /**
+     * Daily Readiness / Energy Score (0..100) combining Sleep, Resting HR, Activity,
+     * Hydration, and Sugar-free Streak.
+     */
+    fun computeReadinessScore(
+        sleepMinutes: Int?,
+        restingHrBpm: Double?,
+        stepsToday: Long,
+        activeMinutes: Int,
+        waterMlToday: Int,
+        waterGoalMl: Int = 2500,
+        sugarFreeDays: Int
+    ): ReadinessScore {
+        var points = 0
+        val highlights = mutableListOf<String>()
+
+        // 1. Sleep (up to 35 pts)
+        when {
+            sleepMinutes == null -> {
+                points += 20
+                highlights += "Sleep: awaiting overnight watch sync"
+            }
+            sleepMinutes >= 420 -> {
+                points += 35
+                highlights += "Sleep: ${sleepMinutes / 60}h ${sleepMinutes % 60}m (optimal)"
+            }
+            sleepMinutes >= 360 -> {
+                points += 24
+                highlights += "Sleep: ${sleepMinutes / 60}h ${sleepMinutes % 60}m (fair)"
+            }
+            else -> {
+                points += 12
+                highlights += "Sleep: ${sleepMinutes / 60}h ${sleepMinutes % 60}m (low)"
+            }
+        }
+
+        // 2. Resting HR recovery (up to 20 pts)
+        when {
+            restingHrBpm == null -> points += 12
+            restingHrBpm <= 65.0 -> {
+                points += 20
+                highlights += "Resting HR: ${restingHrBpm.toInt()} bpm (well recovered)"
+            }
+            restingHrBpm <= 78.0 -> {
+                points += 15
+                highlights += "Resting HR: ${restingHrBpm.toInt()} bpm (steady)"
+            }
+            else -> {
+                points += 8
+                highlights += "Resting HR: ${restingHrBpm.toInt()} bpm (elevated)"
+            }
+        }
+
+        // 3. Movement & Active Minutes (up to 25 pts)
+        val stepPts = ((stepsToday.coerceAtMost(8000L) / 8000.0) * 15.0).toInt()
+        val activePts = ((activeMinutes.coerceAtMost(30) / 30.0) * 10.0).toInt()
+        points += stepPts + activePts
+        if (stepsToday >= 6000 || activeMinutes >= 20) {
+            highlights += "Movement: $stepsToday steps, ${activeMinutes}m active"
+        }
+
+        // 4. Hydration (up to 10 pts)
+        val hydroPts = ((waterMlToday.coerceAtMost(waterGoalMl).toDouble() / waterGoalMl.coerceAtLeast(1)) * 10.0).toInt()
+        points += hydroPts
+        if (waterMlToday >= waterGoalMl) {
+            highlights += "Hydration goal reached (${waterMlToday} ml)"
+        }
+
+        // 5. Sugar-free momentum (up to 10 pts)
+        val streakPts = (sugarFreeDays.coerceAtMost(10))
+        points += streakPts
+
+        val score = points.coerceIn(0, 100)
+        val label = when {
+            score >= 80 -> "Peak"
+            score >= 60 -> "Good"
+            score >= 40 -> "Moderate"
+            else -> "Recover"
+        }
+        return ReadinessScore(score = score, label = label, highlights = highlights)
     }
 }
