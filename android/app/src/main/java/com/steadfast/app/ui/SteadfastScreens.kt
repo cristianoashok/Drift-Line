@@ -171,12 +171,32 @@ fun DashboardTab(
                         Text("Health Connect (Watch Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRefreshHealth, modifier = Modifier.weight(1f)) {
-                            Text("Refresh Sync", maxLines = 1)
+                        OutlinedButton(
+                            onClick = onRefreshHealth,
+                            enabled = !state.isRefreshingHealth,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (state.isRefreshingHealth) "Syncing..." else "Refresh Sync", maxLines = 1)
                         }
                         OutlinedButton(onClick = onOpenHealthConnect) {
                             Text("HC Settings", maxLines = 1)
                         }
+                    }
+                    val watchSig = state.latestWatchSignal
+                    if (watchSig != null) {
+                        val stateStr = if (watchSig.isMovingOrExercising) "Moving" else "Sedentary"
+                        Text(
+                            "Live Watch HR: ${watchSig.heartRateBpm.toInt()} bpm ($stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Text(
+                            "Live Watch HR: waiting for watch sample...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     if (hr == null || !hr.hasPermissions) {
                         Text(hr?.statusNote ?: "Connect Health Connect to read sleep, steps, workouts, and heart rate.")
@@ -212,15 +232,6 @@ fun DashboardTab(
                                 val hrPart = ex.avgHeartRateBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
                                 Text("• ${ex.title} (${mins}m$hrPart)", style = MaterialTheme.typography.bodySmall)
                             }
-                        }
-                        val watchSig = state.latestWatchSignal
-                        if (watchSig != null) {
-                            val stateStr = if (watchSig.isMovingOrExercising) "Moving" else "Sedentary"
-                            Text(
-                                "Live Galaxy Watch: ${watchSig.heartRateBpm.toInt()} bpm ($stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
                         }
                         Text(
                             text = hr.statusNote,

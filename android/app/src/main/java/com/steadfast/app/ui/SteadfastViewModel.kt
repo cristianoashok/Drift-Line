@@ -57,7 +57,8 @@ data class SteadfastUiState(
     val exportOptions: ShareExportOptions = ShareExportOptions(),
     val urgeSurfRemainingSec: Int = 0,
     val latestWatchSignal: WatchSignal? = null,
-    val logLines: List<String> = emptyList()
+    val logLines: List<String> = emptyList(),
+    val isRefreshingHealth: Boolean = false
 )
 
 class SteadfastViewModel(application: Application) : AndroidViewModel(application) {
@@ -70,6 +71,9 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(SteadfastUiState())
     val uiState: StateFlow<SteadfastUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var lastPingSentMs = 0L
 
     private val wearReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -166,13 +170,22 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshAll() {
         pullLatestWatchDataItem()
         pingWatchForFreshSignal()
+        _uiState.update { it.copy(isRefreshingHealth = true) }
         viewModelScope.launch {
-            val health = healthRepo.loadRecentHealth()
-            recomputeState(health)
+            try {
+                val health = healthRepo.loadRecentHealth()
+                recomputeState(health)
+            } finally {
+                _uiState.update { it.copy(isRefreshingHealth = false) }
+            }
         }
     }
 
     private fun pingWatchForFreshSignal() {
+        val now = System.currentTimeMillis()
+        if (now - lastPingSentMs < 5_000L) return
+        lastPingSentMs = now
+
         val app = getApplication<Application>()
         runCatching {
             Wearable.getNodeClient(app).connectedNodes

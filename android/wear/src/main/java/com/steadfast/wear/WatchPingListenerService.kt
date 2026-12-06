@@ -23,9 +23,16 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class WatchPingListenerService : WearableListenerService() {
 
+    companion object {
+        private val isSampling = AtomicBoolean(false)
+    }
+
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path != WearSyncContract.PATH_REQUEST_SYNC) return
         val sourceNodeId = messageEvent.sourceNodeId
+        if (!isSampling.compareAndSet(false, true)) {
+            return
+        }
 
         val hasBody = ContextCompat.checkSelfPermission(
             this, Manifest.permission.BODY_SENSORS
@@ -37,14 +44,19 @@ class WatchPingListenerService : WearableListenerService() {
         } else true
 
         sendAck(sourceNodeId, "ping_rx body=$hasBody bg=$hasBg")
-        if (!hasBody) return
+        if (!hasBody) {
+            isSampling.set(false)
+            return
+        }
 
         val sensorManager = getSystemService(SensorManager::class.java) ?: run {
             sendAck(sourceNodeId, "error: no SensorManager")
+            isSampling.set(false)
             return
         }
         val hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: run {
             sendAck(sourceNodeId, "error: no TYPE_HEART_RATE sensor")
+            isSampling.set(false)
             return
         }
 
@@ -56,6 +68,7 @@ class WatchPingListenerService : WearableListenerService() {
                 val bpm = event?.values?.firstOrNull()?.toDouble() ?: 0.0
                 if (bpm > 25.0 && finished.compareAndSet(false, true)) {
                     sensorManager.unregisterListener(this)
+                    isSampling.set(false)
                     val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
                         dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                         dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, bpm)
@@ -73,10 +86,12 @@ class WatchPingListenerService : WearableListenerService() {
             val registered = runCatching {
                 sensorManager.registerListener(listener, hrSensor, SensorManager.SENSOR_DELAY_NORMAL)
             }.onFailure { err ->
+                isSampling.set(false)
                 sendAck(sourceNodeId, "register_err=${err.javaClass.simpleName}:${err.message}")
             }.getOrDefault(false)
 
             if (!registered) {
+                isSampling.set(false)
                 sendAck(sourceNodeId, "register_returned_false bg=$hasBg")
                 return@post
             }
@@ -84,6 +99,7 @@ class WatchPingListenerService : WearableListenerService() {
             mainHandler.postDelayed({
                 if (finished.compareAndSet(false, true)) {
                     sensorManager.unregisterListener(listener)
+                    isSampling.set(false)
                     sendAck(sourceNodeId, "timeout_12s_no_hr bg=$hasBg")
                 }
             }, 12_000L)
