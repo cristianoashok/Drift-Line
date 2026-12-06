@@ -29,10 +29,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.concurrent.futures.await
 import androidx.core.content.ContextCompat
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.PassiveListenerConfig
+import androidx.lifecycle.lifecycleScope
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.MaterialTheme
@@ -42,6 +44,7 @@ import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -175,12 +178,10 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     private fun registerPassiveHealthServices() {
         val passiveClient = HealthServices.getClient(this).passiveMonitoringClient
-        val executor = ContextCompat.getMainExecutor(this)
-        val capsFuture = passiveClient.getCapabilitiesAsync()
-
-        capsFuture.addListener({
+        lifecycleScope.launch {
             runCatching {
-                val supported = capsFuture.get().supportedDataTypesPassiveMonitoring
+                val capabilities = passiveClient.getCapabilitiesAsync().await()
+                val supported = capabilities.supportedDataTypesPassiveMonitoring
                 val desired = setOf(
                     DataType.STEPS_DAILY,
                     DataType.CALORIES_DAILY,
@@ -195,18 +196,15 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     .setShouldUserActivityInfoBeRequested(true)
                     .build()
 
-                val regFuture = passiveClient.setPassiveListenerServiceAsync(
+                passiveClient.setPassiveListenerServiceAsync(
                     WatchPassiveDataService::class.java,
                     config
-                )
-                regFuture.addListener({
-                    runCatching { regFuture.get() }
-                        .onSuccess {
-                            healthStore.publishToPhone(this)
-                        }
-                }, executor)
+                ).await()
+                healthStore.publishToPhone(this@WearMainActivity)
+            }.onFailure { err ->
+                syncStatus = "Passive err: ${err.javaClass.simpleName}"
             }
-        }, executor)
+        }
     }
 
     override fun onResume() {
