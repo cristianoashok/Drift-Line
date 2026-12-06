@@ -61,6 +61,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var healthStore: WatchHealthStore
     private var hrSensor: Sensor? = null
     private var accelSensor: Sensor? = null
+    private var stepCounterSensor: Sensor? = null
 
     private var liveHrBpm by mutableDoubleStateOf(0.0)
     private var watchStepsToday by mutableLongStateOf(0L)
@@ -97,6 +98,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         sensorManager = getSystemService(SensorManager::class.java)
         hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
         accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        stepCounterSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
 
         val dataClient = Wearable.getDataClient(this)
         Wearable.getNodeClient(this).connectedNodes
@@ -222,11 +224,21 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private fun registerSensors() {
         hrSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         accelSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        if (activityGranted) {
+            stepCounterSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        }
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null) return
         when (event.sensor.type) {
+            Sensor.TYPE_STEP_COUNTER -> {
+                val bootSteps = event.values.firstOrNull()?.toLong() ?: -1L
+                if (bootSteps >= 0L) {
+                    healthStore.recordHardwareBootSteps(bootSteps)
+                    watchStepsToday = healthStore.currentStats().stepsDaily
+                }
+            }
             Sensor.TYPE_HEART_RATE -> {
                 val bpm = event.values.firstOrNull()?.toDouble() ?: 0.0
                 if (bpm > 25.0) {

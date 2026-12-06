@@ -60,6 +60,7 @@ data class SteadfastUiState(
     val urgeSurfRemainingSec: Int = 0,
     val latestWatchSignal: WatchSignal? = null,
     val watchDailyStats: WatchDailyStats? = null,
+    val day1SeedSteps: Long = 0L,
     val logLines: List<String> = emptyList(),
     val isRefreshingHealth: Boolean = false
 )
@@ -285,15 +286,20 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
 
         val hcSnap = healthResult?.todaySnapshot
         val watchSleepMin = watchStats?.sleepMinutesEstimated
+        val seedSteps = if (watchStats != null) {
+            prefs.getDay1SeedSteps(watchStats.dateIso, hcSnap?.steps ?: 0L, watchStats.stepsDaily)
+        } else 0L
+        val totalWatchSteps = if (watchStats != null) seedSteps + watchStats.stepsDaily else 0L
+
         val effectiveHealth = when {
             hcSnap != null -> hcSnap.copy(
                 sleepMinutes = watchSleepMin ?: hcSnap.sleepMinutes,
-                steps = if (watchStats != null && watchStats.stepsDaily > 0L) watchStats.stepsDaily else hcSnap.steps
+                steps = if (watchStats != null && totalWatchSteps > 0L) totalWatchSteps else hcSnap.steps
             )
             watchStats != null -> com.steadfast.core.HealthSnapshot(
                 dateIso = watchStats.dateIso,
                 sleepMinutes = watchSleepMin,
-                steps = watchStats.stepsDaily,
+                steps = totalWatchSteps,
                 restingHeartRateBpm = watchSignal?.heartRateBpm,
                 workoutHeartRateAvgBpm = null,
                 hrvRmssdMs = watchSignal?.hrvRmssdMs
@@ -335,6 +341,7 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 geminiApiKey = prefs.geminiApiKey,
                 latestWatchSignal = watchSignal,
                 watchDailyStats = watchStats,
+                day1SeedSteps = seedSteps,
                 logLines = SteadfastLogger.readLines(getApplication())
             )
         }

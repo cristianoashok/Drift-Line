@@ -66,10 +66,17 @@ class WatchHrSampleService : Service(), SensorEventListener {
         val sm = getSystemService(SensorManager::class.java)
         sensorManager = sm
         val hrSensor = sm?.getDefaultSensor(Sensor.TYPE_HEART_RATE)
+        val stepSensor = sm?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
         if (sm == null || hrSensor == null) {
             sourceNodeId?.let { sendAck(it, "fg_err_no_hr_sensor") }
             cleanupAndStop()
             return START_NOT_STICKY
+        }
+
+        if (stepSensor != null &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { sm.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL) }
         }
 
         val ok = runCatching {
@@ -88,9 +95,20 @@ class WatchHrSampleService : Service(), SensorEventListener {
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
-        if (event?.sensor?.type != Sensor.TYPE_HEART_RATE) return
+        if (event == null) return
+        if (event.sensor.type == Sensor.TYPE_STEP_COUNTER) {
+            val bootSteps = event.values.firstOrNull()?.toLong() ?: -1L
+            if (bootSteps >= 0L) {
+                val store = WatchHealthStore(this)
+                store.recordHardwareBootSteps(bootSteps)
+                store.publishToPhone(this)
+            }
+            return
+        }
+        if (event.sensor.type != Sensor.TYPE_HEART_RATE) return
         val bpm = event.values.firstOrNull()?.toDouble() ?: 0.0
         if (bpm > 25.0 && finished.compareAndSet(false, true)) {
+            WatchHealthStore(this).publishToPhone(this)
             val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
                 dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                 dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, bpm)

@@ -200,8 +200,14 @@ fun DashboardTab(
                     }
                     val wStats = state.watchDailyStats
                     if (wStats != null) {
+                        val totalSteps = state.day1SeedSteps + wStats.stepsDaily
+                        val stepsLabel = if (state.day1SeedSteps > 0L) {
+                            "Steps Today (Watch Core): $totalSteps (+${wStats.stepsDaily} live)"
+                        } else {
+                            "Steps Today (Watch Core): $totalSteps"
+                        }
                         Text(
-                            "Steps Today (Watch Core): ${wStats.stepsDaily}",
+                            stepsLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )

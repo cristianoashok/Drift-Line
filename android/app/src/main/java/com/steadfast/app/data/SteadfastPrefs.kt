@@ -160,6 +160,26 @@ class SteadfastPrefs(context: Context) {
         )
     }
 
+    /**
+     * On the very first day Watch-Core is installed mid-day, seeds pre-install steps once
+     * from Health Connect so today's total matches. Returns 0 on all subsequent days.
+     */
+    fun getDay1SeedSteps(todayIso: String, hcSteps: Long, watchSteps: Long): Long {
+        val seedDate = prefs.getString(KEY_DAY1_SEED_DATE, null)
+        if (seedDate == null) {
+            if (hcSteps > watchSteps) {
+                val seed = (hcSteps - watchSteps).coerceAtLeast(0L)
+                prefs.edit()
+                    .putString(KEY_DAY1_SEED_DATE, todayIso)
+                    .putLong(KEY_DAY1_SEED_STEPS, seed)
+                    .apply()
+                return seed
+            }
+            return 0L
+        }
+        return if (seedDate == todayIso) prefs.getLong(KEY_DAY1_SEED_STEPS, 0L) else 0L
+    }
+
     companion object {
         private const val KEY_UNLOCK_STATE = "unlock_state"
         private const val KEY_DELAY_MS = "unlock_delay_ms"
@@ -185,5 +205,7 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_WATCH_DISTANCE = "watch_distance_daily"
         private const val KEY_WATCH_SLEEP_MIN = "watch_sleep_min"
         private const val KEY_WATCH_ACTIVITY_STATE = "watch_activity_state"
+        private const val KEY_DAY1_SEED_DATE = "day1_seed_date"
+        private const val KEY_DAY1_SEED_STEPS = "day1_seed_steps"
     }
 }

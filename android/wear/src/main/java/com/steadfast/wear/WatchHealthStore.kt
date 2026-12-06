@@ -9,7 +9,7 @@ import java.time.LocalDate
 
 /**
  * Local storage on Galaxy Watch 7 for direct Wear Health Services metrics
- * (STEPS_DAILY, CALORIES_DAILY, DISTANCE_DAILY, and overnight USER_ACTIVITY_ASLEEP duration).
+ * plus instant hardware Sensor.TYPE_STEP_COUNTER deltas (avoids passive batching delay).
  */
 class WatchHealthStore(context: Context) {
 
@@ -19,27 +19,67 @@ class WatchHealthStore(context: Context) {
         val today = LocalDate.now().toString()
         val savedDate = prefs.getString(KEY_DATE, null)
         if (savedDate != today) {
-            // Roll over daily counters at midnight, but preserve sleepStartMs across midnight
-            prefs.edit()
-                .putString(KEY_DATE, today)
-                .putLong(KEY_STEPS, 0L)
-                .putFloat(KEY_CALORIES, 0f)
-                .putFloat(KEY_DISTANCE, 0f)
-                .putInt(KEY_SLEEP_MIN, 0)
-                .apply()
+            val lastBoot = prefs.getLong(KEY_LAST_BOOT_STEPS, -1L)
+            prefs.edit().apply {
+                putString(KEY_DATE, today)
+                putLong(KEY_STEPS, 0L)
+                putLong(KEY_PASSIVE_STEPS, 0L)
+                putFloat(KEY_CALORIES, 0f)
+                putFloat(KEY_DISTANCE, 0f)
+                putInt(KEY_SLEEP_MIN, 0)
+                if (lastBoot >= 0L) putLong(KEY_DAY_START_BOOT_STEPS, lastBoot) else remove(KEY_DAY_START_BOOT_STEPS)
+                apply()
+            }
         }
         return today
     }
 
     fun updateMetrics(steps: Long?, calories: Double?, distanceMeters: Double?) {
         ensureCurrentDay()
+        val currentSteps = prefs.getLong(KEY_STEPS, 0L)
         prefs.edit().apply {
-            if (steps != null && steps >= 0L) putLong(KEY_STEPS, steps)
-            if (calories != null && calories >= 0.0) putFloat(KEY_CALORIES, calories.toFloat())
-            if (distanceMeters != null && distanceMeters >= 0.0) putFloat(KEY_DISTANCE, distanceMeters.toFloat())
+            if (steps != null && steps >= 0L) {
+                putLong(KEY_PASSIVE_STEPS, steps)
+                putLong(KEY_STEPS, maxOf(currentSteps, steps))
+            }
+            if (calories != null && calories >= 0.0) {
+                val prevCal = prefs.getFloat(KEY_CALORIES, 0f).toDouble()
+                putFloat(KEY_CALORIES, maxOf(prevCal, calories).toFloat())
+            }
+            if (distanceMeters != null && distanceMeters >= 0.0) {
+                val prevDist = prefs.getFloat(KEY_DISTANCE, 0f).toDouble()
+                putFloat(KEY_DISTANCE, maxOf(prevDist, distanceMeters).toFloat())
+            }
             putLong(KEY_UPDATED_MS, System.currentTimeMillis())
             apply()
         }
+    }
+
+    /**
+     * Updates live daily steps directly from hardware Sensor.TYPE_STEP_COUNTER
+     * so steps appear immediately without waiting for PassiveMonitoringClient batch flushes.
+     */
+    fun recordHardwareBootSteps(bootSteps: Long) {
+        if (bootSteps < 0L) return
+        ensureCurrentDay()
+        var dayStart = prefs.getLong(KEY_DAY_START_BOOT_STEPS, -1L)
+        if (dayStart < 0L || bootSteps < dayStart) {
+            dayStart = bootSteps
+        }
+        val hwDelta = (bootSteps - dayStart).coerceAtLeast(0L)
+        val passive = prefs.getLong(KEY_PASSIVE_STEPS, 0L)
+        val bestSteps = maxOf(passive, hwDelta)
+        val prevCal = prefs.getFloat(KEY_CALORIES, 0f).toDouble()
+        val prevDist = prefs.getFloat(KEY_DISTANCE, 0f).toDouble()
+
+        prefs.edit()
+            .putLong(KEY_LAST_BOOT_STEPS, bootSteps)
+            .putLong(KEY_DAY_START_BOOT_STEPS, dayStart)
+            .putLong(KEY_STEPS, bestSteps)
+            .putFloat(KEY_CALORIES, maxOf(prevCal, bestSteps * 0.04).toFloat())
+            .putFloat(KEY_DISTANCE, maxOf(prevDist, bestSteps * 0.75).toFloat())
+            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            .apply()
     }
 
     fun recordActivityState(stateName: String, changeTimeMs: Long) {
@@ -94,6 +134,9 @@ class WatchHealthStore(context: Context) {
     companion object {
         private const val KEY_DATE = "date_iso"
         private const val KEY_STEPS = "steps_daily"
+        private const val KEY_PASSIVE_STEPS = "passive_steps_daily"
+        private const val KEY_DAY_START_BOOT_STEPS = "day_start_boot_steps"
+        private const val KEY_LAST_BOOT_STEPS = "last_boot_steps"
         private const val KEY_CALORIES = "calories_daily"
         private const val KEY_DISTANCE = "distance_daily"
         private const val KEY_SLEEP_MIN = "sleep_min"
