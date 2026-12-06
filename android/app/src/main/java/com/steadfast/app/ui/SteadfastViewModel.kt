@@ -1,0 +1,291 @@
+package com.steadfast.app.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.steadfast.app.ai.AiSummaryBuilder
+import com.steadfast.app.ai.GeminiCoachClient
+import com.steadfast.app.ai.ShareExportOptions
+import com.steadfast.app.data.SteadfastDbHelper
+import com.steadfast.app.data.SteadfastPrefs
+import com.steadfast.app.health.HealthConnectRepository
+import com.steadfast.app.health.HealthLoadResult
+import com.steadfast.app.vpn.SteadfastVpnService
+import com.steadfast.core.CravingCategory
+import com.steadfast.core.CravingEntry
+import com.steadfast.core.MealCheckIn
+import com.steadfast.core.RiskAssessment
+import com.steadfast.core.RiskEngine
+import com.steadfast.core.RiskTier
+import com.steadfast.core.StreakInfo
+import com.steadfast.core.UnlockState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.LocalTime
+
+data class SteadfastUiState(
+    val selectedTab: Int = 0,
+    val guardBanner: String? = null,
+    val streak: StreakInfo = StreakInfo(0, 0),
+    val healthResult: HealthLoadResult? = null,
+    val risk: RiskAssessment = RiskAssessment(0, RiskTier.LOW, emptyList(), false, false, false),
+    val cravings7d: List<CravingEntry> = emptyList(),
+    val meals24h: List<MealCheckIn> = emptyList(),
+    val unlockState: UnlockState = UnlockState.LOCKED,
+    val unlockRemainingMs: Long = 0L,
+    val vpnActive: Boolean = false,
+    val customDomains: Set<String> = emptySet(),
+    val pauseDeliveryOnHighRisk: Boolean = true,
+    val geminiApiKey: String = "",
+    val geminiResponse: String = "",
+    val geminiLoading: Boolean = false,
+    val exportOptions: ShareExportOptions = ShareExportOptions(),
+    val urgeSurfRemainingSec: Int = 0
+)
+
+class SteadfastViewModel(application: Application) : AndroidViewModel(application) {
+
+    val prefs = SteadfastPrefs(application)
+    private val db = SteadfastDbHelper(application)
+    val healthRepo = HealthConnectRepository(application)
+    private val riskEngine = RiskEngine()
+    private val geminiClient = GeminiCoachClient()
+
+    private val _uiState = MutableStateFlow(SteadfastUiState())
+    val uiState: StateFlow<SteadfastUiState> = _uiState.asStateFlow()
+
+    init {
+        refreshAll()
+        startTicker()
+    }
+
+    private fun startTicker() {
+        viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                tickUnlockAndUrgeSurf()
+            }
+        }
+    }
+
+    private fun tickUnlockAndUrgeSurf() {
+        val sm = prefs.loadUnlockStateMachine()
+        sm.tick(prefs.currentClockSample(), prefs.currentRiskHigh)
+        prefs.saveUnlockStateMachine(sm)
+
+        _uiState.update { cur ->
+            val nextSurf = if (cur.urgeSurfRemainingSec > 0) cur.urgeSurfRemainingSec - 1 else 0
+            cur.copy(
+                unlockState = sm.state,
+                unlockRemainingMs = sm.remainingMs,
+                urgeSurfRemainingSec = nextSurf
+            )
+        }
+    }
+
+    fun selectTab(tab: Int) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun showGuardBanner(reason: String?) {
+        _uiState.update { it.copy(guardBanner = reason) }
+    }
+
+    fun refreshAll() {
+        viewModelScope.launch {
+            val health = healthRepo.loadRecentHealth()
+            recomputeState(health)
+        }
+    }
+
+    private fun recomputeState(healthResult: HealthLoadResult? = _uiState.value.healthResult) {
+        val now = System.currentTimeMillis()
+        val sevenDaysAgo = now - 7L * 24 * 3600_000L
+        val oneDayAgo = now - 24L * 3600_000L
+
+        val cravings = db.getRecentCravings(sevenDaysAgo)
+        val meals = db.getRecentMeals(oneDayAgo)
+        val lastBalancedMealMs = db.getLastBalancedMealMs()
+        val watchSignal = db.getLatestWatchSignal()
+        val streak = StreakInfo(prefs.pornFreeDays(now), prefs.sugarFreeDays(now))
+
+        val sm = prefs.loadUnlockStateMachine()
+        val risk = riskEngine.evaluate(
+            nowMs = now,
+            localHour24 = LocalTime.now().hour,
+            streak = streak,
+            health = healthResult?.todaySnapshot,
+            baselineRestingHr = healthResult?.baselineRestingHr,
+            baselineHrvMs = healthResult?.baselineHrvMs,
+            latestWatchSignal = watchSignal,
+            recentCravings = cravings,
+            lastBalancedMealMs = lastBalancedMealMs
+        )
+
+        val highRisk = risk.tier == RiskTier.HIGH || risk.tier == RiskTier.CRITICAL
+        prefs.currentRiskHigh = highRisk
+        prefs.youtubeRestrictedActive = risk.shouldForceYoutubeRestricted
+        sm.tick(prefs.currentClockSample(), highRisk)
+        prefs.saveUnlockStateMachine(sm)
+
+        _uiState.update {
+            it.copy(
+                streak = streak,
+                healthResult = healthResult,
+                risk = risk,
+                cravings7d = cravings,
+                meals24h = meals,
+                unlockState = sm.state,
+                unlockRemainingMs = sm.remainingMs,
+                vpnActive = prefs.vpnEnabledDesired,
+                customDomains = prefs.getCustomBlockedDomains(),
+                pauseDeliveryOnHighRisk = prefs.pauseDeliveryOnHighRisk,
+                geminiApiKey = prefs.geminiApiKey
+            )
+        }
+    }
+
+    fun logCraving(category: CravingCategory, intensity: Int, note: String, resisted: Boolean) {
+        val now = System.currentTimeMillis()
+        db.insertCraving(
+            CravingEntry(
+                timestampMs = now,
+                category = category,
+                intensity = intensity,
+                triggerNote = note.trim(),
+                resisted = resisted
+            )
+        )
+        if (!resisted) {
+            when (category) {
+                CravingCategory.PORN -> prefs.pornStreakStartMs = now
+                CravingCategory.SUGAR, CravingCategory.FOOD_DELIVERY -> prefs.sugarStreakStartMs = now
+            }
+        }
+        recomputeState()
+    }
+
+    fun logMeal(description: String, balanced: Boolean) {
+        if (description.isBlank()) return
+        db.insertMeal(
+            MealCheckIn(
+                timestampMs = System.currentTimeMillis(),
+                description = description.trim(),
+                balancedMeal = balanced
+            )
+        )
+        recomputeState()
+    }
+
+    fun startUrgeSurfing() {
+        _uiState.update { it.copy(urgeSurfRemainingSec = 90) }
+    }
+
+    fun stopUrgeSurfing() {
+        _uiState.update { it.copy(urgeSurfRemainingSec = 0) }
+    }
+
+    fun requestUnlock() {
+        val sm = prefs.loadUnlockStateMachine()
+        sm.requestUnlock(prefs.currentClockSample(), prefs.currentRiskHigh)
+        prefs.saveUnlockStateMachine(sm)
+        recomputeState()
+    }
+
+    fun cancelUnlock() {
+        val sm = prefs.loadUnlockStateMachine()
+        sm.cancelUnlock(prefs.currentClockSample())
+        prefs.saveUnlockStateMachine(sm)
+        recomputeState()
+    }
+
+    fun addBlockedDomain(domain: String) {
+        prefs.addCustomBlockedDomain(domain)
+        getApplication<Application>().startService(
+            Intent(getApplication(), SteadfastVpnService::class.java).apply {
+                action = SteadfastVpnService.ACTION_RELOAD_RULES
+            }
+        )
+        recomputeState()
+    }
+
+    fun removeBlockedDomain(domain: String): Boolean {
+        val sm = prefs.loadUnlockStateMachine()
+        val allowed = sm.canLoosen(prefs.currentClockSample(), prefs.currentRiskHigh)
+        prefs.saveUnlockStateMachine(sm)
+        if (!allowed) return false
+
+        prefs.removeCustomBlockedDomain(domain)
+        getApplication<Application>().startService(
+            Intent(getApplication(), SteadfastVpnService::class.java).apply {
+                action = SteadfastVpnService.ACTION_RELOAD_RULES
+            }
+        )
+        recomputeState()
+        return true
+    }
+
+    fun setPauseDeliveryOnHighRisk(enabled: Boolean) {
+        if (!enabled) {
+            val sm = prefs.loadUnlockStateMachine()
+            val allowed = sm.canLoosen(prefs.currentClockSample(), prefs.currentRiskHigh)
+            prefs.saveUnlockStateMachine(sm)
+            if (!allowed) return
+        }
+        prefs.pauseDeliveryOnHighRisk = enabled
+        recomputeState()
+    }
+
+    fun setVpnActiveFlag(active: Boolean) {
+        prefs.vpnEnabledDesired = active
+        recomputeState()
+    }
+
+    fun updateGeminiApiKey(key: String) {
+        prefs.geminiApiKey = key
+        _uiState.update { it.copy(geminiApiKey = key) }
+    }
+
+    fun updateExportOptions(options: ShareExportOptions) {
+        _uiState.update { it.copy(exportOptions = options) }
+    }
+
+    fun askGeminiCoach() {
+        val s = _uiState.value
+        val prompt = AiSummaryBuilder.buildGeminiCoachingPrompt(
+            streak = s.streak,
+            risk = s.risk,
+            health = s.healthResult?.todaySnapshot,
+            avgSleep7dMin = s.healthResult?.avgSleepMinutes7d,
+            cravings7d = s.cravings7d,
+            meals24h = s.meals24h
+        )
+        _uiState.update { it.copy(geminiLoading = true, geminiResponse = "") }
+        viewModelScope.launch {
+            val res = geminiClient.generateCoaching(s.geminiApiKey, prompt)
+            _uiState.update {
+                it.copy(
+                    geminiLoading = false,
+                    geminiResponse = res.getOrElse { err -> "Error: ${err.message}" }
+                )
+            }
+        }
+    }
+
+    fun buildSharePrompt(): String {
+        val s = _uiState.value
+        return AiSummaryBuilder.buildShareSheetPrompt(
+            options = s.exportOptions,
+            streak = s.streak,
+            risk = s.risk,
+            health = s.healthResult?.todaySnapshot,
+            cravings7d = s.cravings7d,
+            meals24h = s.meals24h
+        )
+    }
+}

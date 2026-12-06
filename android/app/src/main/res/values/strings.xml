@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Steadfast</string>
+    <string name="accessibility_service_label">Steadfast Risk &amp; Delivery Guard</string>
+    <string name="accessibility_service_description">Pauses food-delivery apps during High/Critical craving risk and prevents bypassing the 48-hour unlock delay in Settings.</string>
+</resources>

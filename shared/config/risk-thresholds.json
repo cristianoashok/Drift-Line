@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "weights": {
+    "sleepUnder6Hours": 25,
+    "sleepUnder7Hours": 12,
+    "streakDangerZoneDays7To14": 20,
+    "streakCautionDays15To21": 10,
+    "lateNight22To02": 15,
+    "watchSedentaryStressSpike": 25,
+    "recentCravingWithin3Hours": 15,
+    "longMealGapOver5Point5Hours": 10
+  },
+  "thresholds": {
+    "elevatedMinScore": 25,
+    "highMinScore": 50,
+    "criticalMinScore": 75,
+    "watchHrElevationRatio": 1.15,
+    "watchHrvDropRatio": 0.80,
+    "lateNightStartHour": 22,
+    "lateNightEndHour": 2,
+    "mealGapWarningMinutes": 330,
+    "recentCravingWindowMinutes": 180
+  },
+  "streakDangerZone": {
+    "startDay": 7,
+    "endDay": 14,
+    "cautionEndDay": 21
+  },
+  "unlockDefaults": {
+    "delaySeconds": 172800,
+    "windowSeconds": 900
+  }
+}

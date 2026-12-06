@@ -1,0 +1,14 @@
+# User custom blocklist (one domain per line).
+# Decide while thinking clearly. Blocking a domain blocks all its subdomains.
+#
+# Mixed-content sites (uncomment if these are triggers for you):
+# reddit.com
+# old.reddit.com
+# x.com
+# twitter.com
+# tumblr.com
+#
+# Food delivery web domains (can also be paused automatically at HIGH risk):
+# ubereats.com
+# doordash.com
+# grubhub.com

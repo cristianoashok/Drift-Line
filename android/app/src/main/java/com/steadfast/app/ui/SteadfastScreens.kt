@@ -1,0 +1,579 @@
+package com.steadfast.app.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.steadfast.core.CravingCategory
+import com.steadfast.core.RiskTier
+import com.steadfast.core.UnlockState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+
+private val shortTimeFmt = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(ZoneId.systemDefault())
+
+@Composable
+fun DashboardTab(
+    state: SteadfastUiState,
+    onRequestHealthPermissions: () -> Unit,
+    onRefreshHealth: () -> Unit,
+    onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit,
+    onStartUrgeSurf: () -> Unit,
+    onStopUrgeSurf: () -> Unit
+) {
+    var showCravingDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (state.guardBanner != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Text(
+                        text = state.guardBanner,
+                        modifier = Modifier.padding(12.dp),
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
+        // Risk Score Card
+        item {
+            val containerColor = when (state.risk.tier) {
+                RiskTier.LOW -> Color(0xFFE8F5E9)
+                RiskTier.ELEVATED -> Color(0xFFFFF8E1)
+                RiskTier.HIGH -> Color(0xFFFFEBEE)
+                RiskTier.CRITICAL -> Color(0xFFFFCDD2)
+            }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = containerColor)
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Risk Level: ${state.risk.tier} (${state.risk.score}/100)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (state.risk.factors.isEmpty()) {
+                        Text("No elevated risk factors right now. Keep eating steady meals.")
+                    } else {
+                        state.risk.factors.forEach { f -> Text("• $f") }
+                    }
+                    if (state.risk.shouldPauseDeliveryApps) {
+                        Text("Delivery-app guard active at this risk tier.", fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        // Streaks Card (highlighting Week 2 danger zone)
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current Streaks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("${state.streak.pornFreeDays} days", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("Porn-free")
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("${state.streak.sugarFreeDays} days", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Text("Added-sugar-free")
+                        }
+                    }
+                    if (state.streak.pornFreeDays in 7..14 || state.streak.sugarFreeDays in 7..14) {
+                        Text(
+                            text = "Week-2 Danger Zone (Days 7–14): cravings peak now and then fade. Use Urge Surfing when a wave hits.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Action Row: Log Craving + 90s Urge Surfing
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Right-Now Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (state.urgeSurfRemainingSec > 0) {
+                        Text(
+                            text = "Urge Surfing Timer: ${state.urgeSurfRemainingSec}s — breathe slow (4s in, 6s out). Cravings crest and fall.",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        OutlinedButton(onClick = onStopUrgeSurf, modifier = Modifier.fillMaxWidth()) {
+                            Text("End Timer Early")
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { showCravingDialog = true }, modifier = Modifier.weight(1f)) {
+                                Text("Log Craving")
+                            }
+                            OutlinedButton(onClick = onStartUrgeSurf, modifier = Modifier.weight(1f)) {
+                                Text("90s Urge Surf")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Health Connect Card
+        item {
+            val hr = state.healthResult
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Health Connect (Watch Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = onRefreshHealth) { Text("Refresh") }
+                    }
+                    if (hr == null || !hr.hasPermissions) {
+                        Text(hr?.statusNote ?: "Connect Health Connect to read sleep, steps, workouts, and heart rate.")
+                        Button(onClick = onRequestHealthPermissions) {
+                            Text("Grant Health Connect Permissions")
+                        }
+                    } else {
+                        val snap = hr.todaySnapshot
+                        val sleepText = snap?.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "Not synced yet"
+                        Text("Sleep last night: $sleepText")
+                        Text("Steps today: ${snap?.steps ?: 0}")
+                        Text(
+                            "Heart rate — Resting: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
+                                "Workout avg: ${snap?.workoutHeartRateAvgBpm?.toInt() ?: "?"} bpm"
+                        )
+                        Text(
+                            text = hr.statusNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCravingDialog) {
+        LogCravingDialog(
+            onDismiss = { showCravingDialog = false },
+            onSave = { cat, intensity, note, resisted ->
+                onLogCraving(cat, intensity, note, resisted)
+                showCravingDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+fun CravingsAndMealsTab(
+    state: SteadfastUiState,
+    onLogMeal: (String, Boolean) -> Unit,
+    onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit
+) {
+    var mealDesc by remember { mutableStateOf("") }
+    var balanced by remember { mutableStateOf(true) }
+    var showCravingDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Balanced Meal Check-In", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Steady protein + fiber meals blunt afternoon/late-night sugar cravings.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = mealDesc,
+                        onValueChange = { mealDesc = it },
+                        label = { Text("What did you eat? (e.g., Chicken, rice & veggies)") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = balanced, onCheckedChange = { balanced = it })
+                        Text("Balanced whole-food meal (no added sugar)")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                onLogMeal(mealDesc, balanced)
+                                mealDesc = ""
+                            },
+                            enabled = mealDesc.isNotBlank()
+                        ) { Text("Save Meal") }
+                        OutlinedButton(onClick = { showCravingDialog = true }) {
+                            Text("Log Craving")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("Recent Cravings (7d)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        if (state.cravings7d.isEmpty()) {
+            item { Text("No cravings logged yet in the last 7 days.") }
+        } else {
+            items(state.cravings7d) { c ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            "${c.category.label} • Intensity ${c.intensity}/5 • ${if (c.resisted) "Resisted" else "Slipped"}",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(shortTimeFmt.format(Instant.ofEpochMilli(c.timestampMs)), style = MaterialTheme.typography.bodySmall)
+                        if (c.triggerNote.isNotBlank()) Text("Trigger: ${c.triggerNote}")
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
+            Text("Meals (24h)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+        items(state.meals24h) { m ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(m.description, fontWeight = FontWeight.Medium)
+                    Text(
+                        "${shortTimeFmt.format(Instant.ofEpochMilli(m.timestampMs))} • ${if (m.balancedMeal) "Balanced" else "Snack/Other"}",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+    }
+
+    if (showCravingDialog) {
+        LogCravingDialog(
+            onDismiss = { showCravingDialog = false },
+            onSave = { cat, intensity, note, resisted ->
+                onLogCraving(cat, intensity, note, resisted)
+                showCravingDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+fun AiCoachTab(
+    state: SteadfastUiState,
+    onUpdateApiKey: (String) -> Unit,
+    onAskGemini: () -> Unit,
+    onUpdateExportOptions: (com.steadfast.app.ai.ShareExportOptions) -> Unit,
+    onShareToExternalAi: () -> Unit
+) {
+    var apiKeyDraft by remember(state.geminiApiKey) { mutableStateOf(state.geminiApiKey) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Gemini AI Coach (Free Tier)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Sends only aggregated sleep, activity, meal steadiness, and craving-hour summaries (no raw notes).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = {
+                            apiKeyDraft = it
+                            onUpdateApiKey(it)
+                        },
+                        label = { Text("Gemini API Key (saved locally)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = onAskGemini,
+                        enabled = !state.geminiLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (state.geminiLoading) "Analyzing Patterns..." else "Get Today's Gemini Coaching")
+                    }
+                    if (state.geminiLoading) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.CenterHorizontally))
+                    }
+                    if (state.geminiResponse.isNotBlank()) {
+                        Text(state.geminiResponse, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Send to Free ChatGPT / Claude App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Choose exactly what goes into each export:", style = MaterialTheme.typography.bodySmall)
+                    ExportCheckbox("Include Sleep, Steps & HR summary", state.exportOptions.includeHealthSummary) {
+                        onUpdateExportOptions(state.exportOptions.copy(includeHealthSummary = it))
+                    }
+                    ExportCheckbox("Include Craving timing & counts", state.exportOptions.includeCravingPatterns) {
+                        onUpdateExportOptions(state.exportOptions.copy(includeCravingPatterns = it))
+                    }
+                    ExportCheckbox("Include Meal steadiness (24h)", state.exportOptions.includeMealSteadiness) {
+                        onUpdateExportOptions(state.exportOptions.copy(includeMealSteadiness = it))
+                    }
+                    ExportCheckbox("Include raw trigger notes", state.exportOptions.includeRawTriggerNotes) {
+                        onUpdateExportOptions(state.exportOptions.copy(includeRawTriggerNotes = it))
+                    }
+                    OutlinedButton(onClick = onShareToExternalAi, modifier = Modifier.fillMaxWidth()) {
+                        Text("Share Summary to AI App")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ShieldTab(
+    state: SteadfastUiState,
+    onToggleVpn: (Boolean) -> Unit,
+    onRequestUnlock: () -> Unit,
+    onCancelUnlock: () -> Unit,
+    onAddDomain: (String) -> Unit,
+    onRemoveDomain: (String) -> Boolean,
+    onToggleDeliveryGuard: (Boolean) -> Unit,
+    onOpenDeviceAdminSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit
+) {
+    var domainInput by remember { mutableStateOf("") }
+    var lockFeedback by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (lockFeedback != null) {
+            item {
+                Text(lockFeedback!!, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DNS Content Shield", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Local VPN DNS filter + Cloudflare Family (1.1.1.3) + SafeSearch + DoH bypass block.")
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (state.vpnActive) "VPN Shield Enabled" else "VPN Shield Off")
+                        Switch(
+                            checked = state.vpnActive,
+                            onCheckedChange = { wantEnable ->
+                                if (!wantEnable && state.unlockState != UnlockState.UNLOCK_WINDOW_OPEN) {
+                                    lockFeedback = "Cannot turn off DNS Shield while LOCKED. Start the 48h unlock countdown first."
+                                } else {
+                                    lockFeedback = null
+                                    onToggleVpn(wantEnable)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("48-Hour Delayed Unlock", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("State: ${state.unlockState}", fontWeight = FontWeight.SemiBold)
+                    if (state.unlockState != UnlockState.LOCKED) {
+                        Text("Remaining: ${formatDurationMs(state.unlockRemainingMs)}")
+                    }
+                    if (state.risk.tier == RiskTier.HIGH || state.risk.tier == RiskTier.CRITICAL) {
+                        Text(
+                            "High Risk active: unlock countdown is paused until risk drops.",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    when (state.unlockState) {
+                        UnlockState.LOCKED -> {
+                            OutlinedButton(onClick = onRequestUnlock, modifier = Modifier.fillMaxWidth()) {
+                                Text("Request Unlock (Starts 48h Countdown)")
+                            }
+                        }
+                        UnlockState.COUNTDOWN, UnlockState.UNLOCK_WINDOW_OPEN -> {
+                            Button(
+                                onClick = onCancelUnlock,
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Cancel Unlock & Re-Lock Immediately")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Custom Extra-Blocklist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Additions apply immediately. Removals require the 15-min unlock window.", style = MaterialTheme.typography.bodySmall)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = domainInput,
+                            onValueChange = { domainInput = it },
+                            label = { Text("e.g. reddit.com or ubereats.com") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                onAddDomain(domainInput)
+                                domainInput = ""
+                                lockFeedback = null
+                            },
+                            enabled = domainInput.isNotBlank()
+                        ) { Text("Block") }
+                    }
+                    state.customDomains.sorted().forEach { d ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(d)
+                            TextButton(onClick = {
+                                if (!onRemoveDomain(d)) {
+                                    lockFeedback = "Cannot remove $d while LOCKED."
+                                } else {
+                                    lockFeedback = null
+                                }
+                            }) { Text("Remove") }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Hardening & Delivery App Guard", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pause delivery apps at High Risk", modifier = Modifier.weight(1f))
+                        Switch(checked = state.pauseDeliveryOnHighRisk, onCheckedChange = onToggleDeliveryGuard)
+                    }
+                    OutlinedButton(onClick = onOpenDeviceAdminSettings, modifier = Modifier.fillMaxWidth()) {
+                        Text("Enable Device Admin (Uninstall Deterrence)")
+                    }
+                    OutlinedButton(onClick = onOpenAccessibilitySettings, modifier = Modifier.fillMaxWidth()) {
+                        Text("Enable Accessibility Delivery & Settings Guard")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = checked, onCheckedChange = onChange)
+        Text(label)
+    }
+}
+
+@Composable
+private fun LogCravingDialog(
+    onDismiss: () -> Unit,
+    onSave: (CravingCategory, Int, String, Boolean) -> Unit
+) {
+    var category by remember { mutableStateOf(CravingCategory.SUGAR) }
+    var intensity by remember { mutableFloatStateOf(3f) }
+    var note by remember { mutableStateOf("") }
+    var resisted by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Log Craving") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CravingCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.name.replace("_", " ")) }
+                        )
+                    }
+                }
+                Text("Intensity: ${intensity.toInt()}/5")
+                Slider(value = intensity, onValueChange = { intensity = it }, valueRange = 1f..5f, steps = 3)
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("What triggered it? (stress, bored, tired...)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = resisted, onCheckedChange = { resisted = it })
+                    Text("I resisted it (keep streak)")
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(category, intensity.toInt(), note, resisted) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+private fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = TimeUnit.SECONDS.toHours(totalSec)
+    val m = TimeUnit.SECONDS.toMinutes(totalSec) % 60
+    val s = totalSec % 60
+    return "%02dh %02dm %02ds".format(h, m, s)
+}

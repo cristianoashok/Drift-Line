@@ -1,0 +1,25 @@
+# Gradle & Android Studio
+android/.gradle/
+android/local.properties
+android/.idea/
+android/**/build/
+*.iml
+*.hprof
+.cxx/
+
+# .NET / Windows
+windows/**/bin/
+windows/**/obj/
+.vs/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS & Secrets
+.DS_Store
+Thumbs.db
+*.keystore
+*.jks
+local.env

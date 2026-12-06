@@ -1,0 +1,196 @@
+package com.steadfast.app
+
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Intent
+import android.net.VpnService
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.health.connect.client.PermissionController
+import com.steadfast.app.guard.DeliveryGuardAccessibilityService
+import com.steadfast.app.guard.SteadfastDeviceAdminReceiver
+import com.steadfast.app.ui.AiCoachTab
+import com.steadfast.app.ui.CravingsAndMealsTab
+import com.steadfast.app.ui.DashboardTab
+import com.steadfast.app.ui.ShieldTab
+import com.steadfast.app.ui.SteadfastViewModel
+import com.steadfast.app.vpn.SteadfastVpnService
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: SteadfastViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleGuardIntent(intent)
+
+        setContent {
+            MaterialTheme {
+                val state by viewModel.uiState.collectAsState()
+
+                val healthPermLauncher = rememberLauncherForActivityResult(
+                    contract = PermissionController.createRequestPermissionResultContract()
+                ) {
+                    viewModel.refreshAll()
+                }
+
+                val vpnPrepLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    if (result.resultCode == RESULT_OK) {
+                        startVpnService()
+                    }
+                }
+
+                Scaffold(
+                    bottomBar = {
+                        NavigationBar {
+                            NavigationBarItem(
+                                selected = state.selectedTab == 0,
+                                onClick = { viewModel.selectTab(0) },
+                                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                                label = { Text("Hub") }
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedTab == 1,
+                                onClick = { viewModel.selectTab(1) },
+                                icon = { Icon(Icons.Default.List, contentDescription = "Log") },
+                                label = { Text("Cravings") }
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedTab == 2,
+                                onClick = { viewModel.selectTab(2) },
+                                icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "AI") },
+                                label = { Text("Coach") }
+                            )
+                            NavigationBarItem(
+                                selected = state.selectedTab == 3,
+                                onClick = { viewModel.selectTab(3) },
+                                icon = { Icon(Icons.Default.Security, contentDescription = "Shield") },
+                                label = { Text("Shield") }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(Modifier.padding(innerPadding)) {
+                        when (state.selectedTab) {
+                            0 -> DashboardTab(
+                                state = state,
+                                onRequestHealthPermissions = {
+                                    healthPermLauncher.launch(viewModel.healthRepo.requiredPermissions)
+                                },
+                                onRefreshHealth = { viewModel.refreshAll() },
+                                onLogCraving = viewModel::logCraving,
+                                onStartUrgeSurf = viewModel::startUrgeSurfing,
+                                onStopUrgeSurf = viewModel::stopUrgeSurfing
+                            )
+                            1 -> CravingsAndMealsTab(
+                                state = state,
+                                onLogMeal = viewModel::logMeal,
+                                onLogCraving = viewModel::logCraving
+                            )
+                            2 -> AiCoachTab(
+                                state = state,
+                                onUpdateApiKey = viewModel::updateGeminiApiKey,
+                                onAskGemini = viewModel::askGeminiCoach,
+                                onUpdateExportOptions = viewModel::updateExportOptions,
+                                onShareToExternalAi = {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, viewModel.buildSharePrompt())
+                                    }
+                                    startActivity(Intent.createChooser(shareIntent, "Send Summary to AI"))
+                                }
+                            )
+                            3 -> ShieldTab(
+                                state = state,
+                                onToggleVpn = { enable ->
+                                    if (enable) {
+                                        val prep = VpnService.prepare(this@MainActivity)
+                                        if (prep != null) {
+                                            vpnPrepLauncher.launch(prep)
+                                        } else {
+                                            startVpnService()
+                                        }
+                                    } else {
+                                        stopVpnService()
+                                    }
+                                },
+                                onRequestUnlock = viewModel::requestUnlock,
+                                onCancelUnlock = viewModel::cancelUnlock,
+                                onAddDomain = viewModel::addBlockedDomain,
+                                onRemoveDomain = viewModel::removeBlockedDomain,
+                                onToggleDeliveryGuard = viewModel::setPauseDeliveryOnHighRisk,
+                                onOpenDeviceAdminSettings = {
+                                    val comp = ComponentName(this@MainActivity, SteadfastDeviceAdminReceiver::class.java)
+                                    val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                                        putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, comp)
+                                        putExtra(
+                                            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                                            "Protects Steadfast from impulsive uninstall during craving waves."
+                                        )
+                                    }
+                                    startActivity(intent)
+                                },
+                                onOpenAccessibilitySettings = {
+                                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleGuardIntent(intent)
+    }
+
+    private fun handleGuardIntent(intent: Intent?) {
+        val reason = intent?.getStringExtra(DeliveryGuardAccessibilityService.EXTRA_GUARD_REASON)
+        if (!reason.isNullOrBlank()) {
+            viewModel.showGuardBanner(reason)
+        }
+    }
+
+    private fun startVpnService() {
+        viewModel.setVpnActiveFlag(true)
+        startForegroundService(
+            Intent(this, SteadfastVpnService::class.java).apply {
+                action = SteadfastVpnService.ACTION_START
+            }
+        )
+    }
+
+    private fun stopVpnService() {
+        viewModel.setVpnActiveFlag(false)
+        startService(
+            Intent(this, SteadfastVpnService::class.java).apply {
+                action = SteadfastVpnService.ACTION_STOP
+            }
+        )
+    }
+}
