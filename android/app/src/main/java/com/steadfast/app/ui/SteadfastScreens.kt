@@ -213,6 +213,18 @@ fun DashboardTab(
                         )
                         val distKm = "%.2f".format(wStats.distanceMetersDaily / 1000.0)
                         Text("Watch Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • State: ${wStats.activityState}")
+                        val watchAvgHr = wStats.avgHrBpm
+                        val watchRestHr = wStats.restingHrBpm
+                        val watchMinHr = wStats.minHrBpm
+                        val watchMaxHr = wStats.maxHrBpm
+                        if (watchAvgHr != null || watchRestHr != null) {
+                            val avgStr = watchAvgHr?.toInt()?.toString() ?: "?"
+                            val restStr = watchRestHr?.toInt()?.toString() ?: "?"
+                            val rangeStr = if (watchMinHr != null && watchMaxHr != null) {
+                                " (${watchMinHr.toInt()}–${watchMaxHr.toInt()})"
+                            } else ""
+                            Text("Watch HR Summary: Avg $avgStr • Rest $restStr bpm$rangeStr")
+                        }
                         val watchSleep = wStats.sleepMinutesEstimated
                         if (watchSleep != null) {
                             Text("Sleep (Watch Core): ${watchSleep / 60}h ${watchSleep % 60}m")

@@ -21,12 +21,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.concurrent.futures.await
@@ -35,13 +34,20 @@ import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.PassiveListenerConfig
 import androidx.lifecycle.lifecycleScope
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
 import androidx.wear.compose.material.MaterialTheme
+import androidx.wear.compose.material.PositionIndicator
+import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
+import androidx.wear.compose.material.TimeText
+import androidx.wear.compose.material.TitleCard
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.CravingCategory
+import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -49,11 +55,10 @@ import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
- * Galaxy Watch 7 (Wear OS) standalone health & urge-protection hub:
- * - Registers Wear Health Services PassiveListenerService for live STEPS_DAILY,
- *   CALORIES_DAILY, DISTANCE_DAILY, HEART_RATE_BPM, and overnight ASLEEP state.
- * - Reads live Heart Rate + accelerometer movement while open and streams to Phone Hub.
- * - One-tap Craving SOS / Sugar Urge buttons + 90-second Urge Surfing timer.
+ * Galaxy Watch 7 (Wear OS) full standalone Health + Urge Shield dashboard:
+ * - Calculates live HR, Avg HR, Resting HR (sedentary), Min/Max HR
+ * - Tracks live Steps, Calories, Distance, Activity State, and Overnight Sleep
+ * - Streams all calculated stats + live signals directly to the Phone Hub
  */
 class WearMainActivity : ComponentActivity(), SensorEventListener {
 
@@ -64,7 +69,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private var stepCounterSensor: Sensor? = null
 
     private var liveHrBpm by mutableDoubleStateOf(0.0)
-    private var watchStepsToday by mutableLongStateOf(0L)
+    private var watchStats by mutableStateOf<WatchDailyStats?>(null)
     private var isMoving by mutableStateOf(false)
     private var sensorGranted by mutableStateOf(false)
     private var activityGranted by mutableStateOf(false)
@@ -93,7 +98,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         healthStore = WatchHealthStore(this)
-        watchStepsToday = healthStore.currentStats().stepsDaily
+        watchStats = healthStore.currentStats()
 
         sensorManager = getSystemService(SensorManager::class.java)
         hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
@@ -125,9 +130,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
         setContent {
             MaterialTheme {
-                WearCravingScreen(
+                WearDashboardScreen(
                     liveHrBpm = liveHrBpm,
-                    watchStepsToday = watchStepsToday,
+                    stats = watchStats ?: healthStore.currentStats(),
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
                     activityGranted = activityGranted,
@@ -143,6 +148,15 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     },
                     onRequestBgSensorPermission = {
                         checkAndRequestBgSensor()
+                    },
+                    onSyncNow = {
+                        watchStats = healthStore.currentStats()
+                        healthStore.publishToPhone(this@WearMainActivity)
+                        if (liveHrBpm > 25.0) {
+                            sendSignalNow(liveHrBpm, isMoving)
+                        } else {
+                            syncStatus = "Stats pushed to phone"
+                        }
                     },
                     onCravingTap = { category ->
                         val req = PutDataMapRequest.create(WearSyncContract.PATH_CRAVING_TAP).apply {
@@ -202,6 +216,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     WatchPassiveDataService::class.java,
                     config
                 ).await()
+                watchStats = healthStore.currentStats()
                 healthStore.publishToPhone(this@WearMainActivity)
             }.onFailure { err ->
                 syncStatus = "Passive err: ${err.javaClass.simpleName}"
@@ -211,7 +226,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onResume() {
         super.onResume()
-        watchStepsToday = healthStore.currentStats().stepsDaily
+        watchStats = healthStore.currentStats()
         if (sensorGranted) registerSensors()
         if (activityGranted) registerPassiveHealthServices()
     }
@@ -236,14 +251,15 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                 val bootSteps = event.values.firstOrNull()?.toLong() ?: -1L
                 if (bootSteps >= 0L) {
                     healthStore.recordHardwareBootSteps(bootSteps)
-                    watchStepsToday = healthStore.currentStats().stepsDaily
+                    watchStats = healthStore.currentStats()
                 }
             }
             Sensor.TYPE_HEART_RATE -> {
                 val bpm = event.values.firstOrNull()?.toDouble() ?: 0.0
                 if (bpm > 25.0) {
                     liveHrBpm = bpm
-                    watchStepsToday = healthStore.currentStats().stepsDaily
+                    healthStore.recordHeartRateSample(bpm, isMoving)
+                    watchStats = healthStore.currentStats()
                     maybeSendWatchSignal(bpm, isMoving)
                 }
             }
@@ -263,9 +279,12 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         val now = System.currentTimeMillis()
         if (now - lastSentSignalMs < 15_000L) return
         lastSentSignalMs = now
+        sendSignalNow(bpm, moving)
+    }
 
+    private fun sendSignalNow(bpm: Double, moving: Boolean) {
         val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
-            dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, now)
+            dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
             dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, bpm)
             dataMap.putBoolean(WearSyncContract.KEY_IS_MOVING, moving)
         }.asPutDataRequest().setUrgent()
@@ -277,9 +296,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 }
 
 @Composable
-private fun WearCravingScreen(
+private fun WearDashboardScreen(
     liveHrBpm: Double,
-    watchStepsToday: Long,
+    stats: WatchDailyStats,
     isMoving: Boolean,
     sensorGranted: Boolean,
     activityGranted: Boolean,
@@ -287,10 +306,12 @@ private fun WearCravingScreen(
     syncStatus: String,
     onRequestFgPermissions: () -> Unit,
     onRequestBgSensorPermission: () -> Unit,
+    onSyncNow: () -> Unit,
     onCravingTap: (CravingCategory) -> Unit
 ) {
     var surfRemainingSec by remember { mutableIntStateOf(0) }
-    var statusText by remember { mutableStateOf("Tap if an urge hits") }
+    var statusText by remember { mutableStateOf("Steadfast Watch") }
+    val listState = rememberScalingLazyListState()
 
     LaunchedEffect(surfRemainingSec) {
         if (surfRemainingSec > 0) {
@@ -302,70 +323,137 @@ private fun WearCravingScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    Scaffold(
+        timeText = { TimeText() },
+        positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
     ) {
-        val hrLabel = when {
-            !sensorGranted -> "Allow HR & Steps"
-            liveHrBpm > 0.0 -> "${liveHrBpm.toInt()} bpm • $watchStepsToday steps"
-            else -> "Reading HR • $watchStepsToday steps"
-        }
-        Text(
-            text = if (surfRemainingSec > 0) "Breathe: ${surfRemainingSec}s" else statusText,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.title3
-        )
-        Text(
-            text = "$hrLabel | ${if (isMoving) "Moving" else "Resting"}",
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.caption2,
-            modifier = Modifier.padding(top = 2.dp)
-        )
-        Text(
-            text = syncStatus,
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.caption2
-        )
-        if (!sensorGranted || !activityGranted) {
-            Button(
-                onClick = onRequestFgPermissions,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                colors = ButtonDefaults.secondaryButtonColors()
-            ) {
-                Text("Allow Watch Sensors")
-            }
-        } else if (!bgSensorGranted) {
-            Button(
-                onClick = onRequestBgSensorPermission,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                colors = ButtonDefaults.secondaryButtonColors()
-            ) {
-                Text("Allow BG HR")
-            }
-        }
-        Button(
-            onClick = {
-                onCravingTap(CravingCategory.PORN)
-                surfRemainingSec = 90
-                statusText = "Pause & step away"
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            colors = ButtonDefaults.primaryButtonColors()
+        ScalingLazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("Craving SOS (90s)")
-        }
-        Button(
-            onClick = {
-                onCravingTap(CravingCategory.SUGAR)
-                surfRemainingSec = 90
-                statusText = "Drink water, wait 90s"
-            },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            colors = ButtonDefaults.secondaryButtonColors()
-        ) {
-            Text("Sugar Urge (90s)")
+            item {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = if (surfRemainingSec > 0) "Breathe: ${surfRemainingSec}s" else statusText,
+                        textAlign = TextAlign.Center,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.title3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = syncStatus,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.caption2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (!sensorGranted || !activityGranted) {
+                item {
+                    Button(
+                        onClick = onRequestFgPermissions,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Text("Allow Watch Sensors")
+                    }
+                }
+            } else if (!bgSensorGranted) {
+                item {
+                    Button(
+                        onClick = onRequestBgSensorPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Text("Allow BG HR")
+                    }
+                }
+            }
+
+            // Heart Rate Calculation Card
+            item {
+                TitleCard(
+                    onClick = onSyncNow,
+                    title = {
+                        val liveStr = if (liveHrBpm > 0.0) "${liveHrBpm.toInt()} bpm" else "Measuring..."
+                        Text("Heart Rate • $liveStr")
+                    }
+                ) {
+                    val avg = stats.avgHrBpm?.toInt()?.toString() ?: "?"
+                    val rest = stats.restingHrBpm?.toInt()?.toString() ?: "?"
+                    val min = stats.minHrBpm?.toInt()?.toString() ?: "?"
+                    val max = stats.maxHrBpm?.toInt()?.toString() ?: "?"
+                    Text("State: ${if (isMoving) "Moving" else "Resting"}")
+                    Text("Avg: $avg | Rest: $rest bpm")
+                    Text("Min-Max: $min-$max bpm")
+                }
+            }
+
+            // Steps, Calories, Distance Card
+            item {
+                TitleCard(
+                    onClick = onSyncNow,
+                    title = { Text("Steps • ${stats.stepsDaily}") }
+                ) {
+                    val distKm = "%.2f".format(stats.distanceMetersDaily / 1000.0)
+                    Text("${stats.caloriesDaily.toInt()} kcal • $distKm km")
+                    Text("Activity: ${stats.activityState}")
+                }
+            }
+
+            // Sleep Card
+            item {
+                TitleCard(
+                    onClick = onSyncNow,
+                    title = { Text("Sleep (Watch)") }
+                ) {
+                    val sleepMin = stats.sleepMinutesEstimated
+                    val sleepStr = if (sleepMin != null) "${sleepMin / 60}h ${sleepMin % 60}m" else "Tracking overnight"
+                    Text(sleepStr)
+                }
+            }
+
+            // Quick Urge Buttons + Manual Sync
+            item {
+                Button(
+                    onClick = {
+                        onCravingTap(CravingCategory.PORN)
+                        surfRemainingSec = 90
+                        statusText = "Pause & step away"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.primaryButtonColors()
+                ) {
+                    Text("Craving SOS (90s)")
+                }
+            }
+            item {
+                Button(
+                    onClick = {
+                        onCravingTap(CravingCategory.SUGAR)
+                        surfRemainingSec = 90
+                        statusText = "Drink water, wait 90s"
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text("Sugar Urge (90s)")
+                }
+            }
+            item {
+                Button(
+                    onClick = onSyncNow,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text("Sync to Phone Now")
+                }
+            }
         }
     }
 }

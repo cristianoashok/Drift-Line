@@ -30,6 +30,8 @@ class WatchPassiveDataService : PassiveListenerService() {
         val latestHr = dataPoints.getData(DataType.HEART_RATE_BPM).lastOrNull()?.value
         if (latestHr != null && latestHr > 25.0) {
             val moving = store.currentStats().activityState == "EXERCISE"
+            store.recordHeartRateSample(latestHr, moving)
+            store.publishToPhone(this)
             val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
                 dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                 dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, latestHr)

@@ -111,7 +111,11 @@ class SteadfastWearListenerService : WearableListenerService() {
                         caloriesDaily = kcal,
                         distanceMetersDaily = dist,
                         sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
-                        activityState = state
+                        activityState = state,
+                        avgHrBpm = if (map.containsKey(WearSyncContract.KEY_AVG_HR_BPM)) map.getDouble(WearSyncContract.KEY_AVG_HR_BPM) else null,
+                        restingHrBpm = if (map.containsKey(WearSyncContract.KEY_RESTING_HR_BPM)) map.getDouble(WearSyncContract.KEY_RESTING_HR_BPM) else null,
+                        minHrBpm = if (map.containsKey(WearSyncContract.KEY_MIN_HR_BPM)) map.getDouble(WearSyncContract.KEY_MIN_HR_BPM) else null,
+                        maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null
                     )
                     prefs.saveWatchDailyStats(stats)
                     SteadfastLogger.i(

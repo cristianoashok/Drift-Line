@@ -108,7 +108,9 @@ class WatchHrSampleService : Service(), SensorEventListener {
         if (event.sensor.type != Sensor.TYPE_HEART_RATE) return
         val bpm = event.values.firstOrNull()?.toDouble() ?: 0.0
         if (bpm > 25.0 && finished.compareAndSet(false, true)) {
-            WatchHealthStore(this).publishToPhone(this)
+            val store = WatchHealthStore(this)
+            store.recordHeartRateSample(bpm, false)
+            store.publishToPhone(this)
             val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
                 dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
                 dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, bpm)

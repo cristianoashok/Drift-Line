@@ -8,8 +8,11 @@ import com.steadfast.core.WearSyncContract
 import java.time.LocalDate
 
 /**
- * Local storage on Galaxy Watch 7 for direct Wear Health Services metrics
- * plus instant hardware Sensor.TYPE_STEP_COUNTER deltas (avoids passive batching delay).
+ * Watch-local health engine on Galaxy Watch 7:
+ * - Calculates today's Avg HR, Resting HR (while sedentary), and Min/Max HR
+ * - Tracks instant hardware steps (TYPE_STEP_COUNTER) + Wear Health Services daily stats
+ * - Tracks overnight sleep duration from USER_ACTIVITY_ASLEEP transitions
+ * - Publishes the full summary to the Phone Hub over Wear Data Layer
  */
 class WatchHealthStore(context: Context) {
 
@@ -27,11 +30,41 @@ class WatchHealthStore(context: Context) {
                 putFloat(KEY_CALORIES, 0f)
                 putFloat(KEY_DISTANCE, 0f)
                 putInt(KEY_SLEEP_MIN, 0)
+                putFloat(KEY_HR_SUM, 0f)
+                putInt(KEY_HR_COUNT, 0)
+                putFloat(KEY_REST_HR_SUM, 0f)
+                putInt(KEY_REST_HR_COUNT, 0)
+                remove(KEY_MIN_HR)
+                remove(KEY_MAX_HR)
                 if (lastBoot >= 0L) putLong(KEY_DAY_START_BOOT_STEPS, lastBoot) else remove(KEY_DAY_START_BOOT_STEPS)
                 apply()
             }
         }
         return today
+    }
+
+    fun recordHeartRateSample(bpm: Double, isMoving: Boolean) {
+        if (bpm <= 25.0 || bpm >= 240.0) return
+        ensureCurrentDay()
+        val sum = prefs.getFloat(KEY_HR_SUM, 0f) + bpm.toFloat()
+        val count = prefs.getInt(KEY_HR_COUNT, 0) + 1
+        val prevMin = if (prefs.contains(KEY_MIN_HR)) prefs.getFloat(KEY_MIN_HR, 999f).toDouble() else bpm
+        val prevMax = if (prefs.contains(KEY_MAX_HR)) prefs.getFloat(KEY_MAX_HR, 0f).toDouble() else bpm
+
+        prefs.edit().apply {
+            putFloat(KEY_HR_SUM, sum)
+            putInt(KEY_HR_COUNT, count)
+            putFloat(KEY_MIN_HR, minOf(prevMin, bpm).toFloat())
+            putFloat(KEY_MAX_HR, maxOf(prevMax, bpm).toFloat())
+            if (!isMoving) {
+                val rSum = prefs.getFloat(KEY_REST_HR_SUM, 0f) + bpm.toFloat()
+                val rCount = prefs.getInt(KEY_REST_HR_COUNT, 0) + 1
+                putFloat(KEY_REST_HR_SUM, rSum)
+                putInt(KEY_REST_HR_COUNT, rCount)
+            }
+            putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            apply()
+        }
     }
 
     fun updateMetrics(steps: Long?, calories: Double?, distanceMeters: Double?) {
@@ -55,10 +88,6 @@ class WatchHealthStore(context: Context) {
         }
     }
 
-    /**
-     * Updates live daily steps directly from hardware Sensor.TYPE_STEP_COUNTER
-     * so steps appear immediately without waiting for PassiveMonitoringClient batch flushes.
-     */
     fun recordHardwareBootSteps(bootSteps: Long) {
         if (bootSteps < 0L) return
         ensureCurrentDay()
@@ -106,6 +135,13 @@ class WatchHealthStore(context: Context) {
     fun currentStats(): WatchDailyStats {
         val today = ensureCurrentDay()
         val sleepMin = prefs.getInt(KEY_SLEEP_MIN, 0)
+        val hrCount = prefs.getInt(KEY_HR_COUNT, 0)
+        val restCount = prefs.getInt(KEY_REST_HR_COUNT, 0)
+        val avgHr = if (hrCount > 0) (prefs.getFloat(KEY_HR_SUM, 0f) / hrCount).toDouble() else null
+        val restHr = if (restCount > 0) (prefs.getFloat(KEY_REST_HR_SUM, 0f) / restCount).toDouble() else null
+        val minHr = if (prefs.contains(KEY_MIN_HR)) prefs.getFloat(KEY_MIN_HR, 0f).toDouble() else null
+        val maxHr = if (prefs.contains(KEY_MAX_HR)) prefs.getFloat(KEY_MAX_HR, 0f).toDouble() else null
+
         return WatchDailyStats(
             dateIso = today,
             timestampMs = prefs.getLong(KEY_UPDATED_MS, System.currentTimeMillis()),
@@ -113,7 +149,11 @@ class WatchHealthStore(context: Context) {
             caloriesDaily = prefs.getFloat(KEY_CALORIES, 0f).toDouble(),
             distanceMetersDaily = prefs.getFloat(KEY_DISTANCE, 0f).toDouble(),
             sleepMinutesEstimated = if (sleepMin > 0) sleepMin else null,
-            activityState = prefs.getString(KEY_ACTIVITY_STATE, "PASSIVE") ?: "PASSIVE"
+            activityState = prefs.getString(KEY_ACTIVITY_STATE, "PASSIVE") ?: "PASSIVE",
+            avgHrBpm = avgHr,
+            restingHrBpm = restHr,
+            minHrBpm = minHr,
+            maxHrBpm = maxHr
         )
     }
 
@@ -127,6 +167,10 @@ class WatchHealthStore(context: Context) {
             dataMap.putDouble(WearSyncContract.KEY_DISTANCE_DAILY, stats.distanceMetersDaily)
             dataMap.putInt(WearSyncContract.KEY_SLEEP_MINUTES_WATCH, stats.sleepMinutesEstimated ?: -1)
             dataMap.putString(WearSyncContract.KEY_USER_ACTIVITY_STATE, stats.activityState)
+            stats.avgHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_AVG_HR_BPM, it) }
+            stats.restingHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_RESTING_HR_BPM, it) }
+            stats.minHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_MIN_HR_BPM, it) }
+            stats.maxHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_MAX_HR_BPM, it) }
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context.applicationContext).putDataItem(req)
     }
@@ -143,5 +187,11 @@ class WatchHealthStore(context: Context) {
         private const val KEY_SLEEP_START_MS = "sleep_start_ms"
         private const val KEY_ACTIVITY_STATE = "activity_state"
         private const val KEY_UPDATED_MS = "updated_ms"
+        private const val KEY_HR_SUM = "hr_sum"
+        private const val KEY_HR_COUNT = "hr_count"
+        private const val KEY_REST_HR_SUM = "rest_hr_sum"
+        private const val KEY_REST_HR_COUNT = "rest_hr_count"
+        private const val KEY_MIN_HR = "min_hr"
+        private const val KEY_MAX_HR = "max_hr"
     }
 }

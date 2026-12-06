@@ -64,7 +64,11 @@ data class WatchDailyStats(
     val caloriesDaily: Double,
     val distanceMetersDaily: Double,
     val sleepMinutesEstimated: Int?,
-    val activityState: String
+    val activityState: String,
+    val avgHrBpm: Double? = null,
+    val restingHrBpm: Double? = null,
+    val minHrBpm: Double? = null,
+    val maxHrBpm: Double? = null
 )
 
 data class StreakInfo(

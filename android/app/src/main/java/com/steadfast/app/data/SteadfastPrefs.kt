@@ -133,15 +133,24 @@ class SteadfastPrefs(context: Context) {
     }
 
     fun saveWatchDailyStats(stats: WatchDailyStats) {
-        prefs.edit()
-            .putString(KEY_WATCH_DATE, stats.dateIso)
-            .putLong(KEY_WATCH_TS, stats.timestampMs)
-            .putLong(KEY_WATCH_STEPS, stats.stepsDaily)
-            .putFloat(KEY_WATCH_CALORIES, stats.caloriesDaily.toFloat())
-            .putFloat(KEY_WATCH_DISTANCE, stats.distanceMetersDaily.toFloat())
-            .putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
-            .putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
-            .apply()
+        prefs.edit().apply {
+            putString(KEY_WATCH_DATE, stats.dateIso)
+            putLong(KEY_WATCH_TS, stats.timestampMs)
+            putLong(KEY_WATCH_STEPS, stats.stepsDaily)
+            putFloat(KEY_WATCH_CALORIES, stats.caloriesDaily.toFloat())
+            putFloat(KEY_WATCH_DISTANCE, stats.distanceMetersDaily.toFloat())
+            putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
+            putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
+            val avg = stats.avgHrBpm
+            val rest = stats.restingHrBpm
+            val min = stats.minHrBpm
+            val max = stats.maxHrBpm
+            if (avg != null) putFloat(KEY_WATCH_AVG_HR, avg.toFloat()) else remove(KEY_WATCH_AVG_HR)
+            if (rest != null) putFloat(KEY_WATCH_REST_HR, rest.toFloat()) else remove(KEY_WATCH_REST_HR)
+            if (min != null) putFloat(KEY_WATCH_MIN_HR, min.toFloat()) else remove(KEY_WATCH_MIN_HR)
+            if (max != null) putFloat(KEY_WATCH_MAX_HR, max.toFloat()) else remove(KEY_WATCH_MAX_HR)
+            apply()
+        }
     }
 
     fun loadWatchDailyStats(): WatchDailyStats? {
@@ -156,7 +165,11 @@ class SteadfastPrefs(context: Context) {
             caloriesDaily = prefs.getFloat(KEY_WATCH_CALORIES, 0f).toDouble(),
             distanceMetersDaily = prefs.getFloat(KEY_WATCH_DISTANCE, 0f).toDouble(),
             sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
-            activityState = prefs.getString(KEY_WATCH_ACTIVITY_STATE, "PASSIVE") ?: "PASSIVE"
+            activityState = prefs.getString(KEY_WATCH_ACTIVITY_STATE, "PASSIVE") ?: "PASSIVE",
+            avgHrBpm = if (prefs.contains(KEY_WATCH_AVG_HR)) prefs.getFloat(KEY_WATCH_AVG_HR, 0f).toDouble() else null,
+            restingHrBpm = if (prefs.contains(KEY_WATCH_REST_HR)) prefs.getFloat(KEY_WATCH_REST_HR, 0f).toDouble() else null,
+            minHrBpm = if (prefs.contains(KEY_WATCH_MIN_HR)) prefs.getFloat(KEY_WATCH_MIN_HR, 0f).toDouble() else null,
+            maxHrBpm = if (prefs.contains(KEY_WATCH_MAX_HR)) prefs.getFloat(KEY_WATCH_MAX_HR, 0f).toDouble() else null
         )
     }
 
@@ -205,6 +218,10 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_WATCH_DISTANCE = "watch_distance_daily"
         private const val KEY_WATCH_SLEEP_MIN = "watch_sleep_min"
         private const val KEY_WATCH_ACTIVITY_STATE = "watch_activity_state"
+        private const val KEY_WATCH_AVG_HR = "watch_avg_hr"
+        private const val KEY_WATCH_REST_HR = "watch_rest_hr"
+        private const val KEY_WATCH_MIN_HR = "watch_min_hr"
+        private const val KEY_WATCH_MAX_HR = "watch_max_hr"
         private const val KEY_DAY1_SEED_DATE = "day1_seed_date"
         private const val KEY_DAY1_SEED_STEPS = "day1_seed_steps"
     }

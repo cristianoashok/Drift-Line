@@ -250,7 +250,11 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                             caloriesDaily = map.getDouble(WearSyncContract.KEY_CALORIES_DAILY, 0.0),
                                             distanceMetersDaily = map.getDouble(WearSyncContract.KEY_DISTANCE_DAILY, 0.0),
                                             sleepMinutesEstimated = if (sleepMin >= 0) sleepMin else null,
-                                            activityState = map.getString(WearSyncContract.KEY_USER_ACTIVITY_STATE, "PASSIVE")
+                                            activityState = map.getString(WearSyncContract.KEY_USER_ACTIVITY_STATE, "PASSIVE"),
+                                            avgHrBpm = if (map.containsKey(WearSyncContract.KEY_AVG_HR_BPM)) map.getDouble(WearSyncContract.KEY_AVG_HR_BPM) else null,
+                                            restingHrBpm = if (map.containsKey(WearSyncContract.KEY_RESTING_HR_BPM)) map.getDouble(WearSyncContract.KEY_RESTING_HR_BPM) else null,
+                                            minHrBpm = if (map.containsKey(WearSyncContract.KEY_MIN_HR_BPM)) map.getDouble(WearSyncContract.KEY_MIN_HR_BPM) else null,
+                                            maxHrBpm = if (map.containsKey(WearSyncContract.KEY_MAX_HR_BPM)) map.getDouble(WearSyncContract.KEY_MAX_HR_BPM) else null
                                         )
                                     )
                                     imported = true
@@ -313,7 +317,7 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
             localHour24 = LocalTime.now().hour,
             streak = streak,
             health = effectiveHealth,
-            baselineRestingHr = healthResult?.baselineRestingHr ?: 68.0,
+            baselineRestingHr = watchStats?.restingHrBpm ?: healthResult?.baselineRestingHr ?: 68.0,
             baselineHrvMs = healthResult?.baselineHrvMs,
             latestWatchSignal = watchSignal,
             recentCravings = cravings,

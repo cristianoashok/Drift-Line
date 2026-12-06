@@ -25,4 +25,8 @@ object WearSyncContract {
     const val KEY_DISTANCE_DAILY = "distance_daily"
     const val KEY_SLEEP_MINUTES_WATCH = "sleep_minutes_watch"
     const val KEY_USER_ACTIVITY_STATE = "activity_state"
+    const val KEY_AVG_HR_BPM = "avg_hr_bpm"
+    const val KEY_RESTING_HR_BPM = "resting_hr_bpm"
+    const val KEY_MIN_HR_BPM = "min_hr_bpm"
+    const val KEY_MAX_HR_BPM = "max_hr_bpm"
 }
