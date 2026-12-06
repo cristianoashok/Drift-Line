@@ -8,6 +8,7 @@ import android.os.Build
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.WearableListenerService
 import com.steadfast.app.MainActivity
 import com.steadfast.app.data.SteadfastDbHelper
@@ -27,6 +28,15 @@ import java.time.LocalTime
  * over the Wear OS Data Layer and updates the phone's RiskEngine immediately.
  */
 class SteadfastWearListenerService : WearableListenerService() {
+
+    override fun onMessageReceived(messageEvent: MessageEvent) {
+        SteadfastLogger.init(this)
+        if (messageEvent.path == WearSyncContract.PATH_PING_ACK) {
+            val text = String(messageEvent.data, Charsets.UTF_8)
+            SteadfastLogger.i("WEAR_ACK", "Watch reported: $text")
+            sendBroadcast(Intent(ACTION_WEAR_DATA_UPDATED).setPackage(packageName))
+        }
+    }
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         SteadfastLogger.init(this)

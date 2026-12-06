@@ -6,6 +6,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -17,19 +18,36 @@ import com.steadfast.core.WearSyncContract
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Responds to /steadfast/request_sync pings from the phone's "Refresh Health & Watch" button
- * by sampling a fresh heart rate reading (up to 10s) and pushing it over the Data Layer.
+ * Responds to /steadfast/request_sync pings from the phone's "Refresh Sync" button
+ * by sampling a fresh heart rate reading (up to 12s) and reporting diagnostics back to the phone.
  */
 class WatchPingListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
         if (messageEvent.path != WearSyncContract.PATH_REQUEST_SYNC) return
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.BODY_SENSORS) != PackageManager.PERMISSION_GRANTED) {
+        val sourceNodeId = messageEvent.sourceNodeId
+
+        val hasBody = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.BODY_SENSORS
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasBg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.BODY_SENSORS_BACKGROUND
+            ) == PackageManager.PERMISSION_GRANTED
+        } else true
+
+        sendAck(sourceNodeId, "ping_rx body=$hasBody bg=$hasBg")
+        if (!hasBody) return
+
+        val sensorManager = getSystemService(SensorManager::class.java) ?: run {
+            sendAck(sourceNodeId, "error: no SensorManager")
+            return
+        }
+        val hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: run {
+            sendAck(sourceNodeId, "error: no TYPE_HEART_RATE sensor")
             return
         }
 
-        val sensorManager = getSystemService(SensorManager::class.java) ?: return
-        val hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE) ?: return
         val finished = AtomicBoolean(false)
         val mainHandler = Handler(Looper.getMainLooper())
 
@@ -44,6 +62,7 @@ class WatchPingListenerService : WearableListenerService() {
                         dataMap.putBoolean(WearSyncContract.KEY_IS_MOVING, false)
                     }.asPutDataRequest().setUrgent()
                     Wearable.getDataClient(applicationContext).putDataItem(req)
+                    sendAck(sourceNodeId, "sampled_hr=${bpm.toInt()}")
                 }
             }
 
@@ -51,14 +70,28 @@ class WatchPingListenerService : WearableListenerService() {
         }
 
         mainHandler.post {
-            runCatching {
+            val registered = runCatching {
                 sensorManager.registerListener(listener, hrSensor, SensorManager.SENSOR_DELAY_NORMAL)
-                mainHandler.postDelayed({
-                    if (finished.compareAndSet(false, true)) {
-                        sensorManager.unregisterListener(listener)
-                    }
-                }, 10_000L)
+            }.onFailure { err ->
+                sendAck(sourceNodeId, "register_err=${err.javaClass.simpleName}:${err.message}")
+            }.getOrDefault(false)
+
+            if (!registered) {
+                sendAck(sourceNodeId, "register_returned_false bg=$hasBg")
+                return@post
             }
+
+            mainHandler.postDelayed({
+                if (finished.compareAndSet(false, true)) {
+                    sensorManager.unregisterListener(listener)
+                    sendAck(sourceNodeId, "timeout_12s_no_hr bg=$hasBg")
+                }
+            }, 12_000L)
         }
+    }
+
+    private fun sendAck(nodeId: String, text: String) {
+        Wearable.getMessageClient(applicationContext)
+            .sendMessage(nodeId, WearSyncContract.PATH_PING_ACK, text.toByteArray(Charsets.UTF_8))
     }
 }

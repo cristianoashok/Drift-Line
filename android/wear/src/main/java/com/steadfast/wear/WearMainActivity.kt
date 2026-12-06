@@ -6,6 +6,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -55,6 +56,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private var liveHrBpm by mutableDoubleStateOf(0.0)
     private var isMoving by mutableStateOf(false)
     private var sensorGranted by mutableStateOf(false)
+    private var bgSensorGranted by mutableStateOf(false)
     private var syncStatus by mutableStateOf("Phone: checking...")
     private var lastSentSignalMs = 0L
 
@@ -62,7 +64,16 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         sensorGranted = granted
-        if (granted) registerSensors()
+        if (granted) {
+            registerSensors()
+            checkAndRequestBgSensor()
+        }
+    }
+
+    private val bgPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        bgSensorGranted = granted
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +95,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
             this,
             Manifest.permission.BODY_SENSORS
         ) == PackageManager.PERMISSION_GRANTED
+        bgSensorGranted = hasBgSensorPermission()
 
         if (!sensorGranted) {
             permissionLauncher.launch(Manifest.permission.BODY_SENSORS)
@@ -95,9 +107,13 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     liveHrBpm = liveHrBpm,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
+                    bgSensorGranted = bgSensorGranted,
                     syncStatus = syncStatus,
                     onRequestSensorPermission = {
                         permissionLauncher.launch(Manifest.permission.BODY_SENSORS)
+                    },
+                    onRequestBgSensorPermission = {
+                        checkAndRequestBgSensor()
                     },
                     onCravingTap = { category ->
                         val req = PutDataMapRequest.create(WearSyncContract.PATH_CRAVING_TAP).apply {
@@ -110,6 +126,20 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     }
                 )
             }
+        }
+    }
+
+    private fun hasBgSensorPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.BODY_SENSORS_BACKGROUND
+            ) == PackageManager.PERMISSION_GRANTED
+        } else true
+    }
+
+    private fun checkAndRequestBgSensor() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasBgSensorPermission()) {
+            bgPermissionLauncher.launch(Manifest.permission.BODY_SENSORS_BACKGROUND)
         }
     }
 
@@ -172,8 +202,10 @@ private fun WearCravingScreen(
     liveHrBpm: Double,
     isMoving: Boolean,
     sensorGranted: Boolean,
+    bgSensorGranted: Boolean,
     syncStatus: String,
     onRequestSensorPermission: () -> Unit,
+    onRequestBgSensorPermission: () -> Unit,
     onCravingTap: (CravingCategory) -> Unit
 ) {
     var surfRemainingSec by remember { mutableIntStateOf(0) }
@@ -217,6 +249,14 @@ private fun WearCravingScreen(
                 colors = ButtonDefaults.secondaryButtonColors()
             ) {
                 Text("Allow HR Sensor")
+            }
+        } else if (!bgSensorGranted) {
+            Button(
+                onClick = onRequestBgSensorPermission,
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                colors = ButtonDefaults.secondaryButtonColors()
+            ) {
+                Text("Allow BG HR")
             }
         }
         Button(
