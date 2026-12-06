@@ -167,9 +167,13 @@ fun DashboardTab(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Health Connect (Watch Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Row {
-                            TextButton(onClick = onOpenHealthConnect) { Text("Settings") }
-                            TextButton(onClick = onRefreshHealth) { Text("Refresh") }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onRefreshHealth, modifier = Modifier.weight(1f)) {
+                            Text("Refresh Health & Watch")
+                        }
+                        OutlinedButton(onClick = onOpenHealthConnect) {
+                            Text("HC Settings")
                         }
                     }
                     if (hr == null || !hr.hasPermissions) {
@@ -189,8 +193,13 @@ fun DashboardTab(
                         val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
                         Text("Sleep last night: $sleepText$avgSleepText")
                         Text("Steps today: ${snap?.steps ?: 0}")
+                        val latestHrBpm = snap?.latestHeartRateBpm
+                        val latestHrTime = snap?.latestHeartRateTimeMs
+                        if (latestHrBpm != null && latestHrTime != null) {
+                            Text("Latest HC HR: ${latestHrBpm.toInt()} bpm (${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))})")
+                        }
                         Text(
-                            "Heart rate — Resting: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
+                            "Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
                                 "Workout avg: ${snap?.workoutHeartRateAvgBpm?.toInt() ?: "?"} bpm"
                         )
                         val exercises = snap?.exercises.orEmpty()

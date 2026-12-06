@@ -155,6 +155,7 @@ class HealthConnectRepository(private val context: Context) {
         val todayRestingHr = explicitRestingToday ?: restingTodayList.averageOrNull()
         val todayWorkoutHr = workoutTodayList.averageOrNull()
         val baselineRestingHr = explicitRestingBaseline ?: resting7dList.averageOrNull()
+        val latestPointToday = todayPoints.maxByOrNull { it.timestampMs }
 
         // 5. HRV (optional; Samsung Health sync varies by model/version)
         val hrv7d = readHrvRecords(client, sevenDaysAgo, now)
@@ -186,7 +187,9 @@ class HealthConnectRepository(private val context: Context) {
             workoutHeartRateAvgBpm = todayWorkoutHr,
             hrvRmssdMs = hrvToday,
             exercises = exerciseSummaries,
-            hrvSupported = hrv7d.isNotEmpty()
+            hrvSupported = hrv7d.isNotEmpty(),
+            latestHeartRateBpm = latestPointToday?.bpm,
+            latestHeartRateTimeMs = latestPointToday?.timestampMs
         )
 
         val notes = buildList {

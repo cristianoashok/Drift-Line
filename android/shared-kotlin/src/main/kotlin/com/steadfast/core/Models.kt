@@ -44,7 +44,9 @@ data class HealthSnapshot(
     val workoutHeartRateAvgBpm: Double?,
     val hrvRmssdMs: Double?,
     val exercises: List<ExerciseSessionSummary> = emptyList(),
-    val hrvSupported: Boolean = false
+    val hrvSupported: Boolean = false,
+    val latestHeartRateBpm: Double? = null,
+    val latestHeartRateTimeMs: Long? = null
 )
 
 data class WatchSignal(

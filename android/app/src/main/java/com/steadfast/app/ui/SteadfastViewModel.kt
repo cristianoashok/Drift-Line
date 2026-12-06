@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.Wearable
 import com.steadfast.app.ai.AiSummaryBuilder
 import com.steadfast.app.ai.GeminiCoachClient
 import com.steadfast.app.ai.ShareExportOptions
@@ -26,6 +28,7 @@ import com.steadfast.core.RiskTier
 import com.steadfast.core.StreakInfo
 import com.steadfast.core.UnlockState
 import com.steadfast.core.WatchSignal
+import com.steadfast.core.WearSyncContract
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -122,9 +125,45 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshAll() {
+        pullLatestWatchDataItem()
         viewModelScope.launch {
             val health = healthRepo.loadRecentHealth()
             recomputeState(health)
+        }
+    }
+
+    private fun pullLatestWatchDataItem() {
+        val app = getApplication<Application>()
+        runCatching {
+            Wearable.getDataClient(app).dataItems
+                .addOnSuccessListener { buffer ->
+                    try {
+                        var imported = false
+                        for (item in buffer) {
+                            if (item.uri.path == WearSyncContract.PATH_WATCH_SIGNAL) {
+                                val map = DataMapItem.fromDataItem(item).dataMap
+                                val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, 0L)
+                                val hr = map.getDouble(WearSyncContract.KEY_HEART_RATE, 0.0)
+                                val existingTs = db.getLatestWatchSignal()?.timestampMs ?: 0L
+                                if (hr > 0.0 && ts > existingTs) {
+                                    db.insertWatchSignal(
+                                        WatchSignal(
+                                            timestampMs = ts,
+                                            heartRateBpm = hr,
+                                            hrvRmssdMs = if (map.containsKey(WearSyncContract.KEY_HRV_RMSSD)) map.getDouble(WearSyncContract.KEY_HRV_RMSSD) else null,
+                                            skinTempCelsius = if (map.containsKey(WearSyncContract.KEY_SKIN_TEMP)) map.getDouble(WearSyncContract.KEY_SKIN_TEMP) else null,
+                                            isMovingOrExercising = map.getBoolean(WearSyncContract.KEY_IS_MOVING, false)
+                                        )
+                                    )
+                                    imported = true
+                                }
+                            }
+                        }
+                        if (imported) recomputeState()
+                    } finally {
+                        buffer.release()
+                    }
+                }
         }
     }
 
