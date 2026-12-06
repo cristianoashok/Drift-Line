@@ -11,7 +11,6 @@ import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -283,16 +282,19 @@ class HealthConnectRepository(private val context: Context) {
         end: Instant
     ): Long {
         return runCatching {
-            val samsungAgg = client.aggregate(
-                AggregateRequest(
-                    metrics = setOf(StepsRecord.COUNT_TOTAL),
-                    timeRangeFilter = TimeRangeFilter.between(start, end),
-                    dataOriginFilter = setOf(DataOrigin("com.sec.android.app.shealth"))
+            // Read Samsung Health buckets directly when present; Health Connect's aggregate()
+            // can undercount Samsung Health when multiple devices/buckets overlap within shealth.
+            val records = client.readRecords(
+                ReadRecordsRequest(
+                    recordType = StepsRecord::class,
+                    timeRangeFilter = TimeRangeFilter.between(start, end)
                 )
-            )
-            val samsungSteps = samsungAgg[StepsRecord.COUNT_TOTAL]
-            if (samsungSteps != null && samsungSteps > 0L) {
-                return@runCatching samsungSteps
+            ).records
+            val samsungRecords = records.filter { it.metadata.dataOrigin.packageName == "com.sec.android.app.shealth" }
+            if (samsungRecords.isNotEmpty()) {
+                val samsungSum = samsungRecords.sumOf { it.count }
+                SteadfastLogger.i("HC_STEPS_DETAIL", "SamsungHealth buckets=${samsungRecords.size}, sum=$samsungSum")
+                return@runCatching samsungSum
             }
 
             val allAgg = client.aggregate(
@@ -303,14 +305,7 @@ class HealthConnectRepository(private val context: Context) {
             )
             allAgg[StepsRecord.COUNT_TOTAL] ?: 0L
         }.getOrElse {
-            runCatching {
-                client.readRecords(
-                    ReadRecordsRequest(
-                        recordType = StepsRecord::class,
-                        timeRangeFilter = TimeRangeFilter.between(start, end)
-                    )
-                ).records.sumOf { it.count }
-            }.getOrDefault(0L)
+            0L
         }
     }
 

@@ -165,9 +165,29 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshAll() {
         pullLatestWatchDataItem()
+        pingWatchForFreshSignal()
         viewModelScope.launch {
             val health = healthRepo.loadRecentHealth()
             recomputeState(health)
+        }
+    }
+
+    private fun pingWatchForFreshSignal() {
+        val app = getApplication<Application>()
+        runCatching {
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    for (node in nodes) {
+                        Wearable.getMessageClient(app)
+                            .sendMessage(node.id, WearSyncContract.PATH_REQUEST_SYNC, ByteArray(0))
+                            .addOnSuccessListener {
+                                SteadfastLogger.i("WEAR_PING", "Requested live HR from ${node.displayName}")
+                            }
+                            .addOnFailureListener { err ->
+                                SteadfastLogger.w("WEAR_PING", "Ping failed for ${node.displayName}: ${err.message}")
+                            }
+                    }
+                }
         }
     }
 

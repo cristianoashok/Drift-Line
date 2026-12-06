@@ -172,10 +172,10 @@ fun DashboardTab(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onRefreshHealth, modifier = Modifier.weight(1f)) {
-                            Text("Refresh Health & Watch")
+                            Text("Refresh Sync", maxLines = 1)
                         }
                         OutlinedButton(onClick = onOpenHealthConnect) {
-                            Text("HC Settings")
+                            Text("HC Settings", maxLines = 1)
                         }
                     }
                     if (hr == null || !hr.hasPermissions) {
@@ -194,11 +194,11 @@ fun DashboardTab(
                         val sleepText = snap?.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "Not synced yet"
                         val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
                         Text("Sleep last night: $sleepText$avgSleepText")
-                        Text("Steps today: ${snap?.steps ?: 0}")
+                        Text("Steps today (HC sync): ${snap?.steps ?: 0}")
                         val latestHrBpm = snap?.latestHeartRateBpm
                         val latestHrTime = snap?.latestHeartRateTimeMs
                         if (latestHrBpm != null && latestHrTime != null) {
-                            Text("Latest HC HR: ${latestHrBpm.toInt()} bpm (${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))})")
+                            Text("Samsung HC HR (batched): ${latestHrBpm.toInt()} bpm (${shortTimeFmt.format(Instant.ofEpochMilli(latestHrTime))})")
                         }
                         Text(
                             "Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
