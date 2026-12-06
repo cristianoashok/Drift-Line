@@ -11,6 +11,7 @@ import androidx.health.connect.client.records.HeartRateVariabilityRmssdRecord
 import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.DataOrigin
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -210,8 +211,8 @@ class HealthConnectRepository(private val context: Context) {
         SteadfastLogger.i(
             "HC",
             "Sync ok: perms=${grantedOurs.size}/${requiredPermissions.size}, sleepMin=$sleepLastNightMin, " +
-                "steps=$stepsToday, hrSamplesToday=${todayPoints.size}, latestHr=${latestPointToday?.bpm?.toInt()}, " +
-                "exercisesToday=${exercisesToday.size}, hrv7d=${hrv7d.size}"
+                "sleep7d=${sleepRecords7d.size}, steps=$stepsToday, hrSamplesToday=${todayPoints.size}, " +
+                "latestHr=${latestPointToday?.bpm?.toInt()}, exercisesToday=${exercisesToday.size}, hrv7d=${hrv7d.size}"
         )
 
         return HealthLoadResult(
@@ -282,13 +283,25 @@ class HealthConnectRepository(private val context: Context) {
         end: Instant
     ): Long {
         return runCatching {
-            val agg = client.aggregate(
+            val samsungAgg = client.aggregate(
+                AggregateRequest(
+                    metrics = setOf(StepsRecord.COUNT_TOTAL),
+                    timeRangeFilter = TimeRangeFilter.between(start, end),
+                    dataOriginFilter = setOf(DataOrigin("com.sec.android.app.shealth"))
+                )
+            )
+            val samsungSteps = samsungAgg[StepsRecord.COUNT_TOTAL]
+            if (samsungSteps != null && samsungSteps > 0L) {
+                return@runCatching samsungSteps
+            }
+
+            val allAgg = client.aggregate(
                 AggregateRequest(
                     metrics = setOf(StepsRecord.COUNT_TOTAL),
                     timeRangeFilter = TimeRangeFilter.between(start, end)
                 )
             )
-            agg[StepsRecord.COUNT_TOTAL] ?: 0L
+            allAgg[StepsRecord.COUNT_TOTAL] ?: 0L
         }.getOrElse {
             runCatching {
                 client.readRecords(
