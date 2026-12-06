@@ -1,7 +1,11 @@
 package com.steadfast.app.ui
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.steadfast.app.ai.AiSummaryBuilder
@@ -12,6 +16,7 @@ import com.steadfast.app.data.SteadfastPrefs
 import com.steadfast.app.health.HealthConnectRepository
 import com.steadfast.app.health.HealthLoadResult
 import com.steadfast.app.vpn.SteadfastVpnService
+import com.steadfast.app.wear.SteadfastWearListenerService
 import com.steadfast.core.CravingCategory
 import com.steadfast.core.CravingEntry
 import com.steadfast.core.MealCheckIn
@@ -20,6 +25,7 @@ import com.steadfast.core.RiskEngine
 import com.steadfast.core.RiskTier
 import com.steadfast.core.StreakInfo
 import com.steadfast.core.UnlockState
+import com.steadfast.core.WatchSignal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -45,7 +51,8 @@ data class SteadfastUiState(
     val geminiResponse: String = "",
     val geminiLoading: Boolean = false,
     val exportOptions: ShareExportOptions = ShareExportOptions(),
-    val urgeSurfRemainingSec: Int = 0
+    val urgeSurfRemainingSec: Int = 0,
+    val latestWatchSignal: WatchSignal? = null
 )
 
 class SteadfastViewModel(application: Application) : AndroidViewModel(application) {
@@ -59,9 +66,27 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(SteadfastUiState())
     val uiState: StateFlow<SteadfastUiState> = _uiState.asStateFlow()
 
+    private val wearReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            recomputeState()
+        }
+    }
+
     init {
+        val filter = IntentFilter(SteadfastWearListenerService.ACTION_WEAR_DATA_UPDATED)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            application.registerReceiver(wearReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            application.registerReceiver(wearReceiver, filter)
+        }
         refreshAll()
         startTicker()
+    }
+
+    override fun onCleared() {
+        runCatching { getApplication<Application>().unregisterReceiver(wearReceiver) }
+        super.onCleared()
     }
 
     private fun startTicker() {
@@ -145,7 +170,8 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 vpnActive = prefs.vpnEnabledDesired,
                 customDomains = prefs.getCustomBlockedDomains(),
                 pauseDeliveryOnHighRisk = prefs.pauseDeliveryOnHighRisk,
-                geminiApiKey = prefs.geminiApiKey
+                geminiApiKey = prefs.geminiApiKey,
+                latestWatchSignal = watchSignal
             )
         }
     }

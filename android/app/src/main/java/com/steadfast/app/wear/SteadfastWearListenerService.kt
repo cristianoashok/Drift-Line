@@ -1,0 +1,149 @@
+package com.steadfast.app.wear
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Build
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.WearableListenerService
+import com.steadfast.app.MainActivity
+import com.steadfast.app.data.SteadfastDbHelper
+import com.steadfast.app.data.SteadfastPrefs
+import com.steadfast.core.CravingCategory
+import com.steadfast.core.CravingEntry
+import com.steadfast.core.RiskEngine
+import com.steadfast.core.RiskTier
+import com.steadfast.core.StreakInfo
+import com.steadfast.core.WatchSignal
+import com.steadfast.core.WearSyncContract
+import java.time.LocalTime
+
+/**
+ * Receives live craving button taps and heart-rate/movement signals from the Galaxy Watch 7 (:wear)
+ * over the Wear OS Data Layer and updates the phone's RiskEngine immediately.
+ */
+class SteadfastWearListenerService : WearableListenerService() {
+
+    override fun onDataChanged(dataEvents: DataEventBuffer) {
+        val db = SteadfastDbHelper(this)
+        val prefs = SteadfastPrefs(this)
+        var updated = false
+
+        for (event in dataEvents) {
+            if (event.type != DataEvent.TYPE_CHANGED) continue
+            val path = event.dataItem.uri.path ?: continue
+            val map = DataMapItem.fromDataItem(event.dataItem).dataMap
+
+            when (path) {
+                WearSyncContract.PATH_CRAVING_TAP -> {
+                    val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
+                    val catName = map.getString(WearSyncContract.KEY_CRAVING_CATEGORY, CravingCategory.PORN.name)
+                    val category = runCatching { CravingCategory.valueOf(catName) }.getOrDefault(CravingCategory.PORN)
+                    db.insertCraving(
+                        CravingEntry(
+                            timestampMs = ts,
+                            category = category,
+                            intensity = 4,
+                            triggerNote = "Logged from Galaxy Watch",
+                            resisted = true
+                        )
+                    )
+                    updated = true
+                }
+
+                WearSyncContract.PATH_WATCH_SIGNAL -> {
+                    val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
+                    val hr = map.getDouble(WearSyncContract.KEY_HEART_RATE, 0.0)
+                    if (hr > 0.0) {
+                        val hrv = if (map.containsKey(WearSyncContract.KEY_HRV_RMSSD)) {
+                            map.getDouble(WearSyncContract.KEY_HRV_RMSSD)
+                        } else null
+                        val temp = if (map.containsKey(WearSyncContract.KEY_SKIN_TEMP)) {
+                            map.getDouble(WearSyncContract.KEY_SKIN_TEMP)
+                        } else null
+                        val moving = map.getBoolean(WearSyncContract.KEY_IS_MOVING, false)
+
+                        val signal = WatchSignal(
+                            timestampMs = ts,
+                            heartRateBpm = hr,
+                            hrvRmssdMs = hrv,
+                            skinTempCelsius = temp,
+                            isMovingOrExercising = moving
+                        )
+                        db.insertWatchSignal(signal)
+                        evaluateRiskAndNotify(db, prefs, signal)
+                        updated = true
+                    }
+                }
+            }
+        }
+
+        if (updated) {
+            sendBroadcast(Intent(ACTION_WEAR_DATA_UPDATED).setPackage(packageName))
+        }
+    }
+
+    private fun evaluateRiskAndNotify(
+        db: SteadfastDbHelper,
+        prefs: SteadfastPrefs,
+        latestSignal: WatchSignal
+    ) {
+        val now = System.currentTimeMillis()
+        val recentCravings = db.getRecentCravings(now - 7L * 24 * 3600_000L)
+        val streak = StreakInfo(prefs.pornFreeDays(now), prefs.sugarFreeDays(now))
+        val assessment = RiskEngine().evaluate(
+            nowMs = now,
+            localHour24 = LocalTime.now().hour,
+            streak = streak,
+            health = null,
+            baselineRestingHr = 65.0,
+            baselineHrvMs = null,
+            latestWatchSignal = latestSignal,
+            recentCravings = recentCravings,
+            lastBalancedMealMs = db.getLastBalancedMealMs()
+        )
+
+        val highRisk = assessment.tier == RiskTier.HIGH || assessment.tier == RiskTier.CRITICAL
+        prefs.currentRiskHigh = highRisk
+        prefs.youtubeRestrictedActive = assessment.shouldForceYoutubeRestricted
+
+        if (highRisk) {
+            postHighRiskAlert(assessment.score, assessment.factors.firstOrNull() ?: "Elevated stress & risk window")
+        }
+    }
+
+    private fun postHighRiskAlert(score: Int, reason: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                ALERT_CHANNEL_ID,
+                "Steadfast Risk Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            nm.createNotificationChannel(ch)
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = android.app.Notification.Builder(this, ALERT_CHANNEL_ID)
+            .setContentTitle("High Craving Risk ($score/100)")
+            .setContentText("Pause & breathe 90s — $reason")
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(ALERT_NOTIFICATION_ID, notification)
+    }
+
+    companion object {
+        const val ACTION_WEAR_DATA_UPDATED = "com.steadfast.app.WEAR_DATA_UPDATED"
+        private const val ALERT_CHANNEL_ID = "steadfast_risk_alerts"
+        private const val ALERT_NOTIFICATION_ID = 2002
+    }
+}

@@ -50,6 +50,8 @@ private val shortTimeFmt = DateTimeFormatter.ofPattern("MMM d, HH:mm").withZone(
 fun DashboardTab(
     state: SteadfastUiState,
     onRequestHealthPermissions: () -> Unit,
+    onOpenHealthConnect: () -> Unit,
+    onInstallHealthConnect: () -> Unit,
     onRefreshHealth: () -> Unit,
     onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit,
     onStartUrgeSurf: () -> Unit,
@@ -165,22 +167,50 @@ fun DashboardTab(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Health Connect (Watch Sync)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        TextButton(onClick = onRefreshHealth) { Text("Refresh") }
+                        Row {
+                            TextButton(onClick = onOpenHealthConnect) { Text("Settings") }
+                            TextButton(onClick = onRefreshHealth) { Text("Refresh") }
+                        }
                     }
                     if (hr == null || !hr.hasPermissions) {
                         Text(hr?.statusNote ?: "Connect Health Connect to read sleep, steps, workouts, and heart rate.")
-                        Button(onClick = onRequestHealthPermissions) {
-                            Text("Grant Health Connect Permissions")
+                        if (hr?.needsProviderUpdate == true) {
+                            Button(onClick = onInstallHealthConnect) {
+                                Text("Install / Update Health Connect")
+                            }
+                        } else {
+                            Button(onClick = onRequestHealthPermissions) {
+                                Text("Grant Health Connect Permissions")
+                            }
                         }
                     } else {
                         val snap = hr.todaySnapshot
                         val sleepText = snap?.sleepMinutes?.let { "${it / 60}h ${it % 60}m" } ?: "Not synced yet"
-                        Text("Sleep last night: $sleepText")
+                        val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
+                        Text("Sleep last night: $sleepText$avgSleepText")
                         Text("Steps today: ${snap?.steps ?: 0}")
                         Text(
                             "Heart rate — Resting: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm | " +
                                 "Workout avg: ${snap?.workoutHeartRateAvgBpm?.toInt() ?: "?"} bpm"
                         )
+                        val exercises = snap?.exercises.orEmpty()
+                        if (exercises.isNotEmpty()) {
+                            Text("Today's auto-detected workouts:", fontWeight = FontWeight.Medium)
+                            exercises.forEach { ex ->
+                                val mins = ((ex.endMs - ex.startMs) / 60_000L).coerceAtLeast(1L)
+                                val hrPart = ex.avgHeartRateBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
+                                Text("• ${ex.title} (${mins}m$hrPart)", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        val watchSig = state.latestWatchSignal
+                        if (watchSig != null) {
+                            val stateStr = if (watchSig.isMovingOrExercising) "Moving" else "Sedentary"
+                            Text(
+                                "Live Galaxy Watch: ${watchSig.heartRateBpm.toInt()} bpm ($stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Text(
                             text = hr.statusNote,
                             style = MaterialTheme.typography.bodySmall,

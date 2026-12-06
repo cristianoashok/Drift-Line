@@ -100,6 +100,12 @@ class MainActivity : ComponentActivity() {
                                 onRequestHealthPermissions = {
                                     healthPermLauncher.launch(viewModel.healthRepo.requiredPermissions)
                                 },
+                                onOpenHealthConnect = {
+                                    runCatching { startActivity(viewModel.healthRepo.buildOpenHealthConnectIntent()) }
+                                },
+                                onInstallHealthConnect = {
+                                    runCatching { startActivity(viewModel.healthRepo.buildInstallHealthConnectIntent()) }
+                                },
                                 onRefreshHealth = { viewModel.refreshAll() },
                                 onLogCraving = viewModel::logCraving,
                                 onStartUrgeSurf = viewModel::startUrgeSurfing,
