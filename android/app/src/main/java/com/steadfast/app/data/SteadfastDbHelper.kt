@@ -130,8 +130,10 @@ class SteadfastDbHelper(context: Context) :
         val values = ContentValues().apply {
             put("timestamp_ms", signal.timestampMs)
             put("heart_rate_bpm", signal.heartRateBpm)
-            if (signal.hrvRmssdMs != null) put("hrv_rmssd_ms", signal.hrvRmssdMs) else putNull("hrv_rmssd_ms")
-            if (signal.skinTempCelsius != null) put("skin_temp_c", signal.skinTempCelsius) else putNull("skin_temp_c")
+            val hrv = signal.hrvRmssdMs
+            if (hrv != null) put("hrv_rmssd_ms", hrv) else putNull("hrv_rmssd_ms")
+            val skinTemp = signal.skinTempCelsius
+            if (skinTemp != null) put("skin_temp_c", skinTemp) else putNull("skin_temp_c")
             put("is_moving", if (signal.isMovingOrExercising) 1 else 0)
         }
         return writableDatabase.insert("watch_signals", null, values)

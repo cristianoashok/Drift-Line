@@ -43,8 +43,9 @@ class SteadfastPrefs(context: Context) {
             if (sample != null) {
                 putLong(KEY_LAST_WALL_MS, sample.wallMs)
                 putLong(KEY_LAST_MONO_MS, sample.monoMs)
-                if (sample.netMs != null) {
-                    putLong(KEY_LAST_NET_MS, sample.netMs)
+                val netMs = sample.netMs
+                if (netMs != null) {
+                    putLong(KEY_LAST_NET_MS, netMs)
                 } else {
                     remove(KEY_LAST_NET_MS)
                 }
