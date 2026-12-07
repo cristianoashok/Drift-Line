@@ -80,6 +80,22 @@ object HealthMath {
     }
 
     /**
+     * Computes RMSSD (ms) from filtered inter-beat intervals (300..2000 ms).
+     * Requires at least 5 valid intervals for a stable short-window HRV estimate.
+     */
+    fun computeRmssdMs(ibiMillis: List<Int>): Double? {
+        val valid = ibiMillis.filter { it in 300..2000 }
+        if (valid.size < 5) return null
+        var sumSq = 0.0
+        for (i in 1 until valid.size) {
+            val diff = (valid[i] - valid[i - 1]).toDouble()
+            sumSq += diff * diff
+        }
+        val rmssd = kotlin.math.sqrt(sumSq / (valid.size - 1))
+        return rmssd.coerceIn(5.0, 200.0)
+    }
+
+    /**
      * Estimates climb floors from positive barometric altitude gain (~3.0m per floor)
      * while ignoring tiny sensor jitter (< 0.4m) and negative descent.
      */

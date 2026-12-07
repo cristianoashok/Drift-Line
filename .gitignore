@@ -3,6 +3,7 @@ android/.gradle/
 android/local.properties
 android/.idea/
 android/**/build/
+android/wear/libs/*.aar
 *.iml
 *.hprof
 .cxx/

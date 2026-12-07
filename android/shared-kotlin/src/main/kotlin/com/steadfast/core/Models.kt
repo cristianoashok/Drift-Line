@@ -85,7 +85,14 @@ data class WatchDailyStats(
     val daylightMinutes: Int = 0,
     val lateNightLightMinutes: Int = 0,
     val latestLux: Double? = null,
-    val baroPressureHpa: Double? = null
+    val baroPressureHpa: Double? = null,
+    val hrvRmssdMs: Double? = null,
+    val skinTempCelsius: Double? = null,
+    val spo2Percent: Int? = null,
+    val bodyFatPct: Double? = null,
+    val skeletalMuscleMassKg: Double? = null,
+    val bodyWaterKg: Double? = null,
+    val bmrKcal: Int? = null
 )
 
 data class WatchWorkoutRecord(

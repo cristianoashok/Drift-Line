@@ -127,6 +127,7 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onAddWater = viewModel::addWater,
                                 onLogWeight = viewModel::logWeight,
+                                onUpdateBiaProfile = viewModel::updateBiaProfile,
                                 onLogMeal = viewModel::logMeal,
                                 onLogCraving = viewModel::logCraving
                             )

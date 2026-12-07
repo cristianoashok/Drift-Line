@@ -19,6 +19,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -268,6 +269,32 @@ fun DashboardTab(
                         if (watchSleep != null) {
                             Text("Sleep (Watch Core): ${watchSleep / 60}h ${watchSleep % 60}m")
                         }
+                        val hrvVal = wStats.hrvRmssdMs
+                        val skinVal = wStats.skinTempCelsius
+                        val spo2Val = wStats.spo2Percent
+                        if (hrvVal != null || skinVal != null || spo2Val != null) {
+                            val hrvText = hrvVal?.let { "HRV ${it.toInt()} ms" } ?: "HRV —"
+                            val tempText = skinVal?.let { "Skin ${"%.1f".format(it)}°C" } ?: "Skin —"
+                            val spo2Text = spo2Val?.let { "SpO₂ $it%" } ?: "SpO₂ —"
+                            Text(
+                                "BioActive: $hrvText • $tempText • $spo2Text",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        val biaBf = wStats.bodyFatPct
+                        val biaMuscle = wStats.skeletalMuscleMassKg
+                        val biaWater = wStats.bodyWaterKg
+                        val biaBmr = wStats.bmrKcal
+                        if (biaBf != null || biaMuscle != null) {
+                            val bfStr = biaBf?.let { "${"%.1f".format(it)}% BF" } ?: "—"
+                            val mStr = biaMuscle?.let { "${"%.1f".format(it)}kg muscle" } ?: "—"
+                            val wStr = biaWater?.let { "${"%.1f".format(it)}kg water" } ?: "—"
+                            val bmrStr = biaBmr?.let { "$it kcal BMR" } ?: "—"
+                            Text(
+                                "Watch BIA: $bfStr • $mStr • $wStr • $bmrStr",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                     } else {
                         Text(
                             "Steps & Calories (Watch Core): waiting for Watch Passive sync...",
@@ -383,6 +410,7 @@ fun CravingsAndMealsTab(
     state: SteadfastUiState,
     onAddWater: (Int) -> Unit,
     onLogWeight: (Double, Double?, String) -> Unit,
+    onUpdateBiaProfile: (Float, Float, Int, Boolean) -> Unit,
     onLogMeal: (String, Boolean) -> Unit,
     onLogCraving: (CravingCategory, Int, String, Boolean) -> Unit
 ) {
@@ -391,6 +419,9 @@ fun CravingsAndMealsTab(
     var weightInput by remember { mutableStateOf("") }
     var bodyFatInput by remember { mutableStateOf("") }
     var useLbs by remember { mutableStateOf(false) }
+    var heightInput by remember(state.biaHeightCm) { mutableStateOf(state.biaHeightCm.toInt().toString()) }
+    var ageInput by remember(state.biaAgeYears) { mutableStateOf(state.biaAgeYears.toString()) }
+    var isMale by remember(state.biaIsMale) { mutableStateOf(state.biaIsMale) }
     var showCravingDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -462,6 +493,52 @@ fun CravingsAndMealsTab(
                         enabled = weightInput.toDoubleOrNull()?.let { it > 0.0 } == true
                     ) {
                         Text("Save Weight")
+                    }
+                    val biaStats = state.watchDailyStats
+                    val biaBfVal = biaStats?.bodyFatPct
+                    if (biaBfVal != null) {
+                        val mStr = biaStats.skeletalMuscleMassKg?.let { "${"%.1f".format(it)}kg muscle" } ?: "—"
+                        val wStr = biaStats.bodyWaterKg?.let { "${"%.1f".format(it)}kg water" } ?: "—"
+                        val bmrStr = biaStats.bmrKcal?.let { "$it kcal BMR" } ?: "—"
+                        Text(
+                            "Latest Watch BIA: ${"%.1f".format(biaBfVal)}% BF • $mStr • $wStr • $bmrStr",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    HorizontalDivider()
+                    Text("Watch BIA Profile (used for body-comp scan)", style = MaterialTheme.typography.labelMedium)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = heightInput,
+                            onValueChange = { heightInput = it },
+                            label = { Text("Height cm") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = ageInput,
+                            onValueChange = { ageInput = it },
+                            label = { Text("Age") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilterChip(
+                            selected = isMale,
+                            onClick = { isMale = !isMale },
+                            label = { Text(if (isMale) "Male" else "Female") }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val h = heightInput.toFloatOrNull() ?: state.biaHeightCm
+                            val a = ageInput.toIntOrNull() ?: state.biaAgeYears
+                            onUpdateBiaProfile(h, state.biaWeightKg, a, isMale)
+                        }
+                    ) {
+                        Text("Sync BIA Profile to Watch")
                     }
                     state.weights.take(3).forEach { w ->
                         val displayVal = if (useLbs) "%.1f lbs".format(w.weightKg / 0.45359237) else "%.1f kg".format(w.weightKg)

@@ -150,6 +150,20 @@ class SteadfastPrefs(context: Context) {
             if (lux != null) putFloat(KEY_WATCH_LATEST_LUX, lux.toFloat()) else remove(KEY_WATCH_LATEST_LUX)
             val baro = stats.baroPressureHpa
             if (baro != null) putFloat(KEY_WATCH_BARO_HPA, baro.toFloat()) else remove(KEY_WATCH_BARO_HPA)
+            val hrv = stats.hrvRmssdMs
+            if (hrv != null) putFloat(KEY_WATCH_HRV_RMSSD, hrv.toFloat()) else remove(KEY_WATCH_HRV_RMSSD)
+            val skinTemp = stats.skinTempCelsius
+            if (skinTemp != null) putFloat(KEY_WATCH_SKIN_TEMP, skinTemp.toFloat()) else remove(KEY_WATCH_SKIN_TEMP)
+            val spo2 = stats.spo2Percent
+            if (spo2 != null) putInt(KEY_WATCH_SPO2_PCT, spo2) else remove(KEY_WATCH_SPO2_PCT)
+            val bf = stats.bodyFatPct
+            if (bf != null) putFloat(KEY_WATCH_BODY_FAT_PCT, bf.toFloat()) else remove(KEY_WATCH_BODY_FAT_PCT)
+            val muscle = stats.skeletalMuscleMassKg
+            if (muscle != null) putFloat(KEY_WATCH_MUSCLE_KG, muscle.toFloat()) else remove(KEY_WATCH_MUSCLE_KG)
+            val water = stats.bodyWaterKg
+            if (water != null) putFloat(KEY_WATCH_WATER_KG, water.toFloat()) else remove(KEY_WATCH_WATER_KG)
+            val bmr = stats.bmrKcal
+            if (bmr != null) putInt(KEY_WATCH_BMR_KCAL, bmr) else remove(KEY_WATCH_BMR_KCAL)
             putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
             putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
             val avg = stats.avgHrBpm
@@ -189,9 +203,32 @@ class SteadfastPrefs(context: Context) {
             daylightMinutes = prefs.getInt(KEY_WATCH_DAYLIGHT_MIN, 0),
             lateNightLightMinutes = prefs.getInt(KEY_WATCH_LATE_NIGHT_LIGHT_MIN, 0),
             latestLux = if (prefs.contains(KEY_WATCH_LATEST_LUX)) prefs.getFloat(KEY_WATCH_LATEST_LUX, 0f).toDouble() else null,
-            baroPressureHpa = if (prefs.contains(KEY_WATCH_BARO_HPA)) prefs.getFloat(KEY_WATCH_BARO_HPA, 0f).toDouble() else null
+            baroPressureHpa = if (prefs.contains(KEY_WATCH_BARO_HPA)) prefs.getFloat(KEY_WATCH_BARO_HPA, 0f).toDouble() else null,
+            hrvRmssdMs = if (prefs.contains(KEY_WATCH_HRV_RMSSD)) prefs.getFloat(KEY_WATCH_HRV_RMSSD, 0f).toDouble() else null,
+            skinTempCelsius = if (prefs.contains(KEY_WATCH_SKIN_TEMP)) prefs.getFloat(KEY_WATCH_SKIN_TEMP, 0f).toDouble() else null,
+            spo2Percent = if (prefs.contains(KEY_WATCH_SPO2_PCT)) prefs.getInt(KEY_WATCH_SPO2_PCT, 0) else null,
+            bodyFatPct = if (prefs.contains(KEY_WATCH_BODY_FAT_PCT)) prefs.getFloat(KEY_WATCH_BODY_FAT_PCT, 0f).toDouble() else null,
+            skeletalMuscleMassKg = if (prefs.contains(KEY_WATCH_MUSCLE_KG)) prefs.getFloat(KEY_WATCH_MUSCLE_KG, 0f).toDouble() else null,
+            bodyWaterKg = if (prefs.contains(KEY_WATCH_WATER_KG)) prefs.getFloat(KEY_WATCH_WATER_KG, 0f).toDouble() else null,
+            bmrKcal = if (prefs.contains(KEY_WATCH_BMR_KCAL)) prefs.getInt(KEY_WATCH_BMR_KCAL, 0) else null
         )
     }
+
+    var biaHeightCm: Float
+        get() = prefs.getFloat(KEY_BIA_HEIGHT_CM, 175f)
+        set(value) = prefs.edit().putFloat(KEY_BIA_HEIGHT_CM, value.coerceIn(120f, 230f)).apply()
+
+    var biaWeightKg: Float
+        get() = prefs.getFloat(KEY_BIA_WEIGHT_KG, 70f)
+        set(value) = prefs.edit().putFloat(KEY_BIA_WEIGHT_KG, value.coerceIn(30f, 250f)).apply()
+
+    var biaAgeYears: Int
+        get() = prefs.getInt(KEY_BIA_AGE_YEARS, 30)
+        set(value) = prefs.edit().putInt(KEY_BIA_AGE_YEARS, value.coerceIn(13, 100)).apply()
+
+    var biaIsMale: Boolean
+        get() = prefs.getBoolean(KEY_BIA_IS_MALE, true)
+        set(value) = prefs.edit().putBoolean(KEY_BIA_IS_MALE, value).apply()
 
     /**
      * On the very first day Watch-Core is installed mid-day, seeds pre-install steps once
@@ -251,6 +288,17 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_WATCH_LATE_NIGHT_LIGHT_MIN = "watch_late_night_light_min"
         private const val KEY_WATCH_LATEST_LUX = "watch_latest_lux"
         private const val KEY_WATCH_BARO_HPA = "watch_baro_hpa"
+        private const val KEY_WATCH_HRV_RMSSD = "watch_hrv_rmssd"
+        private const val KEY_WATCH_SKIN_TEMP = "watch_skin_temp"
+        private const val KEY_WATCH_SPO2_PCT = "watch_spo2_pct"
+        private const val KEY_WATCH_BODY_FAT_PCT = "watch_body_fat_pct"
+        private const val KEY_WATCH_MUSCLE_KG = "watch_muscle_kg"
+        private const val KEY_WATCH_WATER_KG = "watch_water_kg"
+        private const val KEY_WATCH_BMR_KCAL = "watch_bmr_kcal"
+        private const val KEY_BIA_HEIGHT_CM = "bia_height_cm"
+        private const val KEY_BIA_WEIGHT_KG = "bia_weight_kg"
+        private const val KEY_BIA_AGE_YEARS = "bia_age_years"
+        private const val KEY_BIA_IS_MALE = "bia_is_male"
         private const val KEY_DAY1_SEED_DATE = "day1_seed_date"
         private const val KEY_DAY1_SEED_STEPS = "day1_seed_steps"
     }

@@ -51,6 +51,9 @@ class WatchHealthStore(context: Context) {
                 putInt(KEY_REST_HR_COUNT, 0)
                 remove(KEY_MIN_HR)
                 remove(KEY_MAX_HR)
+                remove(KEY_HRV_RMSSD)
+                remove(KEY_SKIN_TEMP)
+                remove(KEY_SPO2_PCT)
                 remove(KEY_LAST_HR_SAMPLE_MS)
                 remove(KEY_LAST_LIGHT_SAMPLE_MS)
                 if (lastBoot >= 0L) putLong(KEY_DAY_START_BOOT_STEPS, lastBoot) else remove(KEY_DAY_START_BOOT_STEPS)
@@ -155,6 +158,66 @@ class WatchHealthStore(context: Context) {
             .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
             .apply()
     }
+
+    fun recordHrvRmssd(rmssdMs: Double) {
+        if (rmssdMs !in 5.0..200.0) return
+        ensureCurrentDay()
+        prefs.edit()
+            .putFloat(KEY_HRV_RMSSD, rmssdMs.toFloat())
+            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun recordSkinTemperature(tempCelsius: Double) {
+        if (tempCelsius !in 20.0..45.0) return
+        ensureCurrentDay()
+        prefs.edit()
+            .putFloat(KEY_SKIN_TEMP, tempCelsius.toFloat())
+            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun recordSpo2(percent: Int) {
+        if (percent !in 70..100) return
+        ensureCurrentDay()
+        prefs.edit()
+            .putInt(KEY_SPO2_PCT, percent)
+            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            .apply()
+    }
+
+    fun recordBiaBodyComposition(
+        bodyFatPct: Double?,
+        skeletalMuscleKg: Double?,
+        bodyWaterKg: Double?,
+        bmrKcal: Int?
+    ) {
+        ensureCurrentDay()
+        prefs.edit().apply {
+            if (bodyFatPct != null && bodyFatPct in 2.0..65.0) putFloat(KEY_BODY_FAT_PCT, bodyFatPct.toFloat())
+            if (skeletalMuscleKg != null && skeletalMuscleKg in 10.0..90.0) putFloat(KEY_SKELETAL_MUSCLE_KG, skeletalMuscleKg.toFloat())
+            if (bodyWaterKg != null && bodyWaterKg in 15.0..90.0) putFloat(KEY_BODY_WATER_KG, bodyWaterKg.toFloat())
+            if (bmrKcal != null && bmrKcal in 800..5000) putInt(KEY_BMR_KCAL, bmrKcal)
+            putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            apply()
+        }
+    }
+
+    fun saveUserProfile(heightCm: Float, weightKg: Float, ageYears: Int, isMale: Boolean) {
+        prefs.edit()
+            .putFloat(KEY_PROFILE_HEIGHT_CM, heightCm.coerceIn(120f, 230f))
+            .putFloat(KEY_PROFILE_WEIGHT_KG, weightKg.coerceIn(30f, 250f))
+            .putInt(KEY_PROFILE_AGE, ageYears.coerceIn(13, 100))
+            .putBoolean(KEY_PROFILE_IS_MALE, isMale)
+            .apply()
+    }
+
+    fun loadUserProfile(): BiaUserProfile = BiaUserProfile(
+        heightCm = prefs.getFloat(KEY_PROFILE_HEIGHT_CM, 175f),
+        weightKg = prefs.getFloat(KEY_PROFILE_WEIGHT_KG, 70f),
+        ageYears = prefs.getInt(KEY_PROFILE_AGE, 30),
+        isMale = prefs.getBoolean(KEY_PROFILE_IS_MALE, true)
+    )
 
     fun addWorkoutActiveMinutes(extraMinutes: Int) {
         if (extraMinutes <= 0) return
@@ -269,7 +332,14 @@ class WatchHealthStore(context: Context) {
             daylightMinutes = prefs.getInt(KEY_DAYLIGHT_SEC, 0) / 60,
             lateNightLightMinutes = prefs.getInt(KEY_LATE_NIGHT_LIGHT_SEC, 0) / 60,
             latestLux = latestLux,
-            baroPressureHpa = baroHpa
+            baroPressureHpa = baroHpa,
+            hrvRmssdMs = if (prefs.contains(KEY_HRV_RMSSD)) prefs.getFloat(KEY_HRV_RMSSD, 0f).toDouble() else null,
+            skinTempCelsius = if (prefs.contains(KEY_SKIN_TEMP)) prefs.getFloat(KEY_SKIN_TEMP, 0f).toDouble() else null,
+            spo2Percent = if (prefs.contains(KEY_SPO2_PCT)) prefs.getInt(KEY_SPO2_PCT, 0) else null,
+            bodyFatPct = if (prefs.contains(KEY_BODY_FAT_PCT)) prefs.getFloat(KEY_BODY_FAT_PCT, 0f).toDouble() else null,
+            skeletalMuscleMassKg = if (prefs.contains(KEY_SKELETAL_MUSCLE_KG)) prefs.getFloat(KEY_SKELETAL_MUSCLE_KG, 0f).toDouble() else null,
+            bodyWaterKg = if (prefs.contains(KEY_BODY_WATER_KG)) prefs.getFloat(KEY_BODY_WATER_KG, 0f).toDouble() else null,
+            bmrKcal = if (prefs.contains(KEY_BMR_KCAL)) prefs.getInt(KEY_BMR_KCAL, 0) else null
         )
     }
 
@@ -290,6 +360,13 @@ class WatchHealthStore(context: Context) {
             dataMap.putInt(WearSyncContract.KEY_LATE_NIGHT_LIGHT_MIN, stats.lateNightLightMinutes)
             stats.latestLux?.let { dataMap.putDouble(WearSyncContract.KEY_LATEST_LUX, it) }
             stats.baroPressureHpa?.let { dataMap.putDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA, it) }
+            stats.hrvRmssdMs?.let { dataMap.putDouble(WearSyncContract.KEY_HRV_RMSSD, it) }
+            stats.skinTempCelsius?.let { dataMap.putDouble(WearSyncContract.KEY_SKIN_TEMP, it) }
+            stats.spo2Percent?.let { dataMap.putInt(WearSyncContract.KEY_SPO2_PCT, it) }
+            stats.bodyFatPct?.let { dataMap.putDouble(WearSyncContract.KEY_BODY_FAT_PCT, it) }
+            stats.skeletalMuscleMassKg?.let { dataMap.putDouble(WearSyncContract.KEY_SKELETAL_MUSCLE_KG, it) }
+            stats.bodyWaterKg?.let { dataMap.putDouble(WearSyncContract.KEY_BODY_WATER_KG, it) }
+            stats.bmrKcal?.let { dataMap.putInt(WearSyncContract.KEY_BMR_KCAL, it) }
             dataMap.putInt(WearSyncContract.KEY_SLEEP_MINUTES_WATCH, stats.sleepMinutesEstimated ?: -1)
             dataMap.putString(WearSyncContract.KEY_USER_ACTIVITY_STATE, stats.activityState)
             stats.avgHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_AVG_HR_BPM, it) }
@@ -348,5 +425,23 @@ class WatchHealthStore(context: Context) {
         private const val KEY_REST_HR_COUNT = "rest_hr_count"
         private const val KEY_MIN_HR = "min_hr"
         private const val KEY_MAX_HR = "max_hr"
+        private const val KEY_HRV_RMSSD = "hrv_rmssd"
+        private const val KEY_SKIN_TEMP = "skin_temp_c"
+        private const val KEY_SPO2_PCT = "spo2_pct"
+        private const val KEY_BODY_FAT_PCT = "body_fat_pct"
+        private const val KEY_SKELETAL_MUSCLE_KG = "skeletal_muscle_kg"
+        private const val KEY_BODY_WATER_KG = "body_water_kg"
+        private const val KEY_BMR_KCAL = "bmr_kcal"
+        private const val KEY_PROFILE_HEIGHT_CM = "profile_height_cm"
+        private const val KEY_PROFILE_WEIGHT_KG = "profile_weight_kg"
+        private const val KEY_PROFILE_AGE = "profile_age"
+        private const val KEY_PROFILE_IS_MALE = "profile_is_male"
     }
 }
+
+data class BiaUserProfile(
+    val heightCm: Float,
+    val weightKg: Float,
+    val ageYears: Int,
+    val isMale: Boolean
+)

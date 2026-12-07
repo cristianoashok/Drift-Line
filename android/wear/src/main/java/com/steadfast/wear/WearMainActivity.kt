@@ -47,6 +47,7 @@ import androidx.wear.compose.material.Scaffold
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.TimeText
 import androidx.wear.compose.material.TitleCard
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.CravingCategory
@@ -72,6 +73,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
     private lateinit var healthStore: WatchHealthStore
     private lateinit var workoutManager: WatchWorkoutManager
+    private lateinit var bioActiveManager: SamsungBioActiveManager
     private var hrSensor: Sensor? = null
     private var accelSensor: Sensor? = null
     private var gyroSensor: Sensor? = null
@@ -88,6 +90,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private var sensorGranted by mutableStateOf(false)
     private var activityGranted by mutableStateOf(false)
     private var bgSensorGranted by mutableStateOf(false)
+    private var bioActiveGranted by mutableStateOf(false)
     private var syncStatus by mutableStateOf("Phone: checking...")
     private var lastSentSignalMs = 0L
 
@@ -96,10 +99,21 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     ) { results ->
         sensorGranted = results[Manifest.permission.BODY_SENSORS] == true || hasBodySensors()
         activityGranted = results[Manifest.permission.ACTIVITY_RECOGNITION] == true || hasActivityRecognition()
+        bioActiveGranted = hasBioActivePermissions()
         if (sensorGranted) registerSensors()
         if (activityGranted) registerPassiveHealthServices()
+        if (bioActiveGranted) bioActiveManager.connect()
         if (sensorGranted && !hasBgSensorPermission()) {
             checkAndRequestBgSensor()
+        }
+    }
+
+    private val bioActivePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        bioActiveGranted = hasBioActivePermissions()
+        if (bioActiveGranted) {
+            bioActiveManager.connect()
         }
     }
 
@@ -121,6 +135,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         healthStore = WatchHealthStore(this)
         workoutManager = WatchWorkoutManager(this)
         workoutManager.ensureCallback()
+        bioActiveManager = SamsungBioActiveManager(this, healthStore) {
+            runOnUiThread { watchStats = healthStore.currentStats() }
+        }
         watchStats = healthStore.currentStats()
 
         sensorManager = getSystemService(SensorManager::class.java)
@@ -132,6 +149,23 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         pressureSensor = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE)
 
         val dataClient = Wearable.getDataClient(this)
+        dataClient.dataItems.addOnSuccessListener { buffer ->
+            try {
+                for (item in buffer) {
+                    if (item.uri.path == WearSyncContract.PATH_USER_PROFILE) {
+                        val map = DataMapItem.fromDataItem(item).dataMap
+                        healthStore.saveUserProfile(
+                            heightCm = map.getFloat(WearSyncContract.KEY_PROFILE_HEIGHT_CM, 175f),
+                            weightKg = map.getFloat(WearSyncContract.KEY_PROFILE_WEIGHT_KG, 70f),
+                            ageYears = map.getInt(WearSyncContract.KEY_PROFILE_AGE, 30),
+                            isMale = map.getBoolean(WearSyncContract.KEY_PROFILE_IS_MALE, true)
+                        )
+                    }
+                }
+            } finally {
+                buffer.release()
+            }
+        }
         Wearable.getNodeClient(this).connectedNodes
             .addOnSuccessListener { nodes ->
                 syncStatus = if (nodes.isEmpty()) "Phone: 0 nodes" else "Phone: ${nodes.size} connected"
@@ -143,41 +177,56 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         sensorGranted = hasBodySensors()
         activityGranted = hasActivityRecognition()
         bgSensorGranted = hasBgSensorPermission()
+        bioActiveGranted = hasBioActivePermissions()
 
         val missingFg = buildList {
             if (!sensorGranted) add(Manifest.permission.BODY_SENSORS)
             if (!activityGranted) add(Manifest.permission.ACTIVITY_RECOGNITION)
-        }
+            if (!bioActiveGranted) addAll(requiredBioActivePermissions())
+        }.distinct()
         if (missingFg.isNotEmpty()) {
             fgPermissionsLauncher.launch(missingFg.toTypedArray())
         } else {
             registerPassiveHealthServices()
         }
+        if (bioActiveGranted) {
+            bioActiveManager.connect()
+        }
 
         setContent {
             MaterialTheme {
                 val workoutUi by workoutManager.uiState.collectAsState()
+                val bioUi by bioActiveManager.uiState.collectAsState()
                 WearDashboardScreen(
                     liveHrBpm = liveHrBpm,
                     stats = watchStats ?: healthStore.currentStats(),
                     workoutUi = workoutUi,
+                    bioUi = bioUi,
                     gpsEnabled = gpsEnabledForWorkouts,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
                     activityGranted = activityGranted,
                     bgSensorGranted = bgSensorGranted,
+                    bioActiveGranted = bioActiveGranted,
                     syncStatus = syncStatus,
                     onRequestFgPermissions = {
                         fgPermissionsLauncher.launch(
-                            arrayOf(
+                            (listOf(
                                 Manifest.permission.BODY_SENSORS,
                                 Manifest.permission.ACTIVITY_RECOGNITION
-                            )
+                            ) + requiredBioActivePermissions()).distinct().toTypedArray()
                         )
                     },
                     onRequestBgSensorPermission = {
                         checkAndRequestBgSensor()
                     },
+                    onRequestBioActivePermission = {
+                        bioActivePermissionLauncher.launch(requiredBioActivePermissions().toTypedArray())
+                    },
+                    onMeasureTemp = { bioActiveManager.measureSkinTempOnce() },
+                    onMeasureSpo2 = { bioActiveManager.measureSpo2Once() },
+                    onMeasureBia = { bioActiveManager.measureBiaOnce() },
+                    onResolveBioActive = { bioActiveManager.resolveIfAvailable(this@WearMainActivity) },
                     onToggleGps = {
                         if (!gpsEnabledForWorkouts) {
                             if (hasFineLocation()) {
@@ -234,6 +283,29 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     private fun hasFineLocation(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requiredBioActivePermissions(): List<String> =
+        if (Build.VERSION.SDK_INT >= 36) {
+            listOf(PERM_READ_ADDITIONAL_HEALTH_DATA, PERM_HEALTH_READ_HR)
+        } else {
+            listOf(Manifest.permission.BODY_SENSORS)
+        }
+
+    private fun hasBioActivePermissions(): Boolean =
+        requiredBioActivePermissions().all {
+            ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    override fun onDestroy() {
+        bioActiveManager.disconnect()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val PERM_READ_ADDITIONAL_HEALTH_DATA =
+            "com.samsung.android.hardware.sensormanager.permission.READ_ADDITIONAL_HEALTH_DATA"
+        private const val PERM_HEALTH_READ_HR = "android.permission.health.READ_HEART_RATE"
+    }
 
     private fun hasBgSensorPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -368,10 +440,13 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun sendSignalNow(bpm: Double, moving: Boolean) {
+        val current = healthStore.currentStats()
         val req = PutDataMapRequest.create(WearSyncContract.PATH_WATCH_SIGNAL).apply {
             dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
             dataMap.putDouble(WearSyncContract.KEY_HEART_RATE, bpm)
             dataMap.putBoolean(WearSyncContract.KEY_IS_MOVING, moving)
+            current.hrvRmssdMs?.let { dataMap.putDouble(WearSyncContract.KEY_HRV_RMSSD, it) }
+            current.skinTempCelsius?.let { dataMap.putDouble(WearSyncContract.KEY_SKIN_TEMP, it) }
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(this).putDataItem(req)
             .addOnSuccessListener { syncStatus = "Synced HR ${bpm.toInt()}" }
@@ -385,14 +460,21 @@ private fun WearDashboardScreen(
     liveHrBpm: Double,
     stats: WatchDailyStats,
     workoutUi: ActiveWorkoutUi,
+    bioUi: BioActiveUiState,
     gpsEnabled: Boolean,
     isMoving: Boolean,
     sensorGranted: Boolean,
     activityGranted: Boolean,
     bgSensorGranted: Boolean,
+    bioActiveGranted: Boolean,
     syncStatus: String,
     onRequestFgPermissions: () -> Unit,
     onRequestBgSensorPermission: () -> Unit,
+    onRequestBioActivePermission: () -> Unit,
+    onMeasureTemp: () -> Unit,
+    onMeasureSpo2: () -> Unit,
+    onMeasureBia: () -> Unit,
+    onResolveBioActive: () -> Unit,
     onToggleGps: () -> Unit,
     onStartWorkout: (ExerciseType, String) -> Unit,
     onTogglePauseWorkout: () -> Unit,
@@ -462,6 +544,16 @@ private fun WearDashboardScreen(
                         colors = ButtonDefaults.secondaryButtonColors()
                     ) {
                         Text("Allow BG HR")
+                    }
+                }
+            } else if (!bioActiveGranted) {
+                item {
+                    Button(
+                        onClick = onRequestBioActivePermission,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Text("Allow BioActive")
                     }
                 }
             }
@@ -548,6 +640,55 @@ private fun WearDashboardScreen(
                     val luxStr = stats.latestLux?.let { "${it.toInt()} lx" } ?: "—"
                     Text("Sleep: $sleepStr")
                     Text("Sun: ${stats.daylightMinutes}m • Night light: ${stats.lateNightLightMinutes}m ($luxStr)")
+                }
+            }
+
+            // Phase B: BioActive Sensors (HRV, Skin Temp, SpO2, BIA)
+            item {
+                TitleCard(
+                    onClick = onResolveBioActive,
+                    title = {
+                        val hrvStr = stats.hrvRmssdMs?.let { "${it.toInt()}ms" } ?: "—"
+                        val tempStr = stats.skinTempCelsius?.let { "${"%.1f".format(it)}°C" } ?: "—"
+                        Text("BioActive • HRV $hrvStr • $tempStr")
+                    }
+                ) {
+                    val spo2Str = stats.spo2Percent?.let { "$it%" } ?: "—"
+                    val bfStr = stats.bodyFatPct?.let { "${"%.1f".format(it)}%" } ?: "—"
+                    Text("SpO2: $spo2Str • Body Fat: $bfStr")
+                    val muscle = stats.skeletalMuscleMassKg
+                    val water = stats.bodyWaterKg
+                    val bmr = stats.bmrKcal
+                    if (muscle != null || bmr != null) {
+                        val mStr = muscle?.let { "${"%.1f".format(it)}kg" } ?: "—"
+                        val wStr = water?.let { "${"%.1f".format(it)}kg" } ?: "—"
+                        val bmrStr = bmr?.let { "$it" } ?: "—"
+                        Text("Muscle: $mStr • Water: $wStr • BMR: $bmrStr")
+                    }
+                    Text(bioUi.statusNote, style = MaterialTheme.typography.caption2)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(
+                        onClick = onMeasureTemp,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.secondaryButtonColors()
+                    ) { Text("Temp") }
+                    Button(
+                        onClick = onMeasureSpo2,
+                        modifier = Modifier.weight(1f),
+                        colors = if (bioUi.spo2Measuring) ButtonDefaults.primaryButtonColors() else ButtonDefaults.secondaryButtonColors()
+                    ) { Text(if (bioUi.spo2Measuring) "Stop SpO2" else "SpO2") }
+                }
+            }
+            item {
+                Button(
+                    onClick = onMeasureBia,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = if (bioUi.biaMeasuring) ButtonDefaults.primaryButtonColors() else ButtonDefaults.secondaryButtonColors()
+                ) {
+                    Text(if (bioUi.biaMeasuring) "Cancel BIA (${bioUi.biaProgressPct}%)" else "Measure BIA Body Comp")
                 }
             }
 

@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.steadfast.app.ai.AiSummaryBuilder
 import com.steadfast.app.ai.GeminiCoachClient
@@ -70,6 +71,10 @@ data class SteadfastUiState(
     val workouts7d: List<WatchWorkoutRecord> = emptyList(),
     val waterMlToday: Int = 0,
     val weights: List<BodyWeightEntry> = emptyList(),
+    val biaHeightCm: Float = 175f,
+    val biaWeightKg: Float = 70f,
+    val biaAgeYears: Int = 30,
+    val biaIsMale: Boolean = true,
     val logLines: List<String> = emptyList(),
     val isRefreshingHealth: Boolean = false
 )
@@ -272,7 +277,14 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                             daylightMinutes = map.getInt(WearSyncContract.KEY_DAYLIGHT_MIN, 0),
                                             lateNightLightMinutes = map.getInt(WearSyncContract.KEY_LATE_NIGHT_LIGHT_MIN, 0),
                                             latestLux = if (map.containsKey(WearSyncContract.KEY_LATEST_LUX)) map.getDouble(WearSyncContract.KEY_LATEST_LUX) else null,
-                                            baroPressureHpa = if (map.containsKey(WearSyncContract.KEY_BARO_PRESSURE_HPA)) map.getDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA) else null
+                                            baroPressureHpa = if (map.containsKey(WearSyncContract.KEY_BARO_PRESSURE_HPA)) map.getDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA) else null,
+                                            hrvRmssdMs = if (map.containsKey(WearSyncContract.KEY_HRV_RMSSD)) map.getDouble(WearSyncContract.KEY_HRV_RMSSD) else null,
+                                            skinTempCelsius = if (map.containsKey(WearSyncContract.KEY_SKIN_TEMP)) map.getDouble(WearSyncContract.KEY_SKIN_TEMP) else null,
+                                            spo2Percent = if (map.containsKey(WearSyncContract.KEY_SPO2_PCT)) map.getInt(WearSyncContract.KEY_SPO2_PCT) else null,
+                                            bodyFatPct = if (map.containsKey(WearSyncContract.KEY_BODY_FAT_PCT)) map.getDouble(WearSyncContract.KEY_BODY_FAT_PCT) else null,
+                                            skeletalMuscleMassKg = if (map.containsKey(WearSyncContract.KEY_SKELETAL_MUSCLE_KG)) map.getDouble(WearSyncContract.KEY_SKELETAL_MUSCLE_KG) else null,
+                                            bodyWaterKg = if (map.containsKey(WearSyncContract.KEY_BODY_WATER_KG)) map.getDouble(WearSyncContract.KEY_BODY_WATER_KG) else null,
+                                            bmrKcal = if (map.containsKey(WearSyncContract.KEY_BMR_KCAL)) map.getInt(WearSyncContract.KEY_BMR_KCAL) else null
                                         )
                                     )
                                     imported = true
@@ -345,7 +357,7 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 steps = totalWatchSteps,
                 restingHeartRateBpm = watchSignal?.heartRateBpm,
                 workoutHeartRateAvgBpm = null,
-                hrvRmssdMs = watchSignal?.hrvRmssdMs
+                hrvRmssdMs = watchSignal?.hrvRmssdMs ?: watchStats?.hrvRmssdMs
             )
             else -> null
         }
@@ -357,7 +369,7 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
             streak = streak,
             health = effectiveHealth,
             baselineRestingHr = watchStats?.restingHrBpm ?: healthResult?.baselineRestingHr ?: 68.0,
-            baselineHrvMs = healthResult?.baselineHrvMs,
+            baselineHrvMs = healthResult?.baselineHrvMs ?: 45.0,
             latestWatchSignal = watchSignal,
             recentCravings = cravings,
             lastBalancedMealMs = lastBalancedMealMs
@@ -389,6 +401,10 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 workouts7d = workouts7d,
                 waterMlToday = waterToday,
                 weights = weights,
+                biaHeightCm = prefs.biaHeightCm,
+                biaWeightKg = prefs.biaWeightKg,
+                biaAgeYears = prefs.biaAgeYears,
+                biaIsMale = prefs.biaIsMale,
                 unlockState = sm.state,
                 unlockRemainingMs = sm.remainingMs,
                 vpnActive = prefs.vpnEnabledDesired,
@@ -418,7 +434,33 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                 note = note.trim()
             )
         )
+        prefs.biaWeightKg = weightKg.toFloat()
+        pushBiaProfileToWatch()
         recomputeState()
+    }
+
+    fun updateBiaProfile(heightCm: Float, weightKg: Float, ageYears: Int, isMale: Boolean) {
+        prefs.biaHeightCm = heightCm
+        prefs.biaWeightKg = weightKg
+        prefs.biaAgeYears = ageYears
+        prefs.biaIsMale = isMale
+        pushBiaProfileToWatch()
+        recomputeState()
+    }
+
+    private fun pushBiaProfileToWatch() {
+        val app = getApplication<Application>()
+        runCatching {
+            val req = PutDataMapRequest.create(WearSyncContract.PATH_USER_PROFILE).apply {
+                dataMap.putLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
+                dataMap.putFloat(WearSyncContract.KEY_PROFILE_HEIGHT_CM, prefs.biaHeightCm)
+                dataMap.putFloat(WearSyncContract.KEY_PROFILE_WEIGHT_KG, prefs.biaWeightKg)
+                dataMap.putInt(WearSyncContract.KEY_PROFILE_AGE, prefs.biaAgeYears)
+                dataMap.putBoolean(WearSyncContract.KEY_PROFILE_IS_MALE, prefs.biaIsMale)
+            }.asPutDataRequest().setUrgent()
+            Wearable.getDataClient(app).putDataItem(req)
+            SteadfastLogger.i("WEAR_TX", "Synced BIA profile (${prefs.biaHeightCm.toInt()}cm, ${prefs.biaWeightKg.toInt()}kg) to Watch")
+        }
     }
 
     fun logCraving(category: CravingCategory, intensity: Int, note: String, resisted: Boolean) {

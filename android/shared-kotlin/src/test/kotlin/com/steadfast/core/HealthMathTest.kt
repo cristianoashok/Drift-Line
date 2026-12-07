@@ -63,4 +63,11 @@ class HealthMathTest {
         assertEquals(0.0, HealthMath.deltaClimbMeters(100.0, 103.2, isMoving = false), 0.001)
         assertEquals(0.0, HealthMath.deltaClimbMeters(100.0, 100.1, isMoving = true), 0.001)
     }
+
+    @Test
+    fun computesRmssdFromValidInterBeatIntervals() {
+        val rmssd = HealthMath.computeRmssdMs(listOf(800, 840, 790, 830, 810))
+        assertTrue(rmssd != null && rmssd > 30.0 && rmssd < 50.0)
+        assertEquals(null, HealthMath.computeRmssdMs(listOf(800, 820, 810)))
+    }
 }

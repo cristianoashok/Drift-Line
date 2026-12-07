@@ -26,6 +26,7 @@ android {
 }
 
 dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation(project(":shared-kotlin"))
 
     implementation("androidx.core:core-ktx:1.15.0")

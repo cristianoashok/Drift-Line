@@ -76,6 +76,7 @@ Current snapshot (aggregated, anonymized):
 - Readiness / Energy: ${readiness.score}/100 (${readiness.label}) | Craving Risk: ${risk.score}/100 (${risk.tier}) — factors: ${risk.factors.joinToString("; ").ifEmpty { "none" }}
 - Last night sleep: $sleepStr (7-day avg: $avgSleepStr) | Light exposure today: daylight ${watchStats?.daylightMinutes ?: 0}m, late-night ${watchStats?.lateNightLightMinutes ?: 0}m
 - Watch Core Today: $steps steps, $calories kcal, ${"%.1f".format(watchStats?.floorsDaily ?: 0.0)} floors, ${activeMin}m active, resting HR ${restHr ?: "?"} bpm (HR zones FatBurn/Cardio/Peak: ${watchStats?.zoneFatBurnMin ?: 0}/${watchStats?.zoneCardioMin ?: 0}/${watchStats?.zonePeakMin ?: 0} min)
+- Watch BioActive: HRV=${watchStats?.hrvRmssdMs?.let { "${it.toInt()}ms" } ?: "?"} | SkinTemp=${watchStats?.skinTempCelsius?.let { "${"%.1f".format(it)}C" } ?: "?"} | SpO2=${watchStats?.spo2Percent?.let { "$it%" } ?: "?"} | BIA=${watchStats?.bodyFatPct?.let { "${"%.1f".format(it)}% BF, ${watchStats.skeletalMuscleMassKg?.let { m -> "${"%.1f".format(m)}kg muscle" } ?: ""}" } ?: "N/A"}
 - Watch workouts (7d): ${workouts7d.size} sessions (${workouts7d.take(3).joinToString { w -> val r = if (w.reps > 0) " ${w.reps}reps" else ""; val g = if (w.usedGps) " GPS" else ""; "${w.workoutType} ${w.durationSec / 60}m$r$g" }.ifEmpty { "none" }})
 - Hydration today: $waterMlToday ml | Latest weight: $weightStr | Balanced meals (24h): $balancedMeals24h
 - Cravings (7d): total=${cravings7d.size} (porn=$pornCount, sugar=$sugarCount, delivery=$foodCount), resisted=$resistedCount/${cravings7d.size}, peak hours: $peakHours
@@ -118,7 +119,12 @@ Keep it under 180 words, warm, non-judgmental, and actionable.
             sb.appendLine("- Circadian light: Daylight=${watchStats?.daylightMinutes ?: 0}m, Late-night=${watchStats?.lateNightLightMinutes ?: 0}m${watchStats?.latestLux?.let { " (${it.toInt()} lx now)" } ?: ""}")
             sb.appendLine("- Steps today: $steps | Calories: ${watchStats?.caloriesDaily?.toInt() ?: 0} kcal | Floors: ${"%.1f".format(watchStats?.floorsDaily ?: 0.0)}${watchStats?.baroPressureHpa?.let { " (${"%.1f".format(it)} hPa)" } ?: ""}")
             sb.appendLine("- Active minutes: ${watchStats?.activeMinutes ?: 0}m (Zones FatBurn=${watchStats?.zoneFatBurnMin ?: 0}m, Cardio=${watchStats?.zoneCardioMin ?: 0}m, Peak=${watchStats?.zonePeakMin ?: 0}m)")
-            sb.appendLine("- Resting HR: ${restHr ?: "N/A"} bpm | Watch Avg HR: ${watchStats?.avgHrBpm?.toInt() ?: "N/A"} bpm")
+            sb.appendLine("- Resting HR: ${restHr ?: "N/A"} bpm | Watch Avg HR: ${watchStats?.avgHrBpm?.toInt() ?: "N/A"} bpm | HRV (RMSSD): ${watchStats?.hrvRmssdMs?.let { "${it.toInt()} ms" } ?: "N/A"}")
+            sb.appendLine("- BioActive Sensors: SkinTemp=${watchStats?.skinTempCelsius?.let { "${"%.1f".format(it)}°C" } ?: "N/A"} | SpO2=${watchStats?.spo2Percent?.let { "$it%" } ?: "N/A"}")
+            val biaBf = watchStats?.bodyFatPct
+            if (biaBf != null) {
+                sb.appendLine("- BIA Body Composition: BF=${"%.1f".format(biaBf)}% | Muscle=${watchStats.skeletalMuscleMassKg?.let { "${"%.1f".format(it)}kg" } ?: "N/A"} | Water=${watchStats.bodyWaterKg?.let { "${"%.1f".format(it)}kg" } ?: "N/A"} | BMR=${watchStats.bmrKcal ?: 0} kcal")
+            }
             sb.appendLine("- Hydration today: $waterMlToday ml | Latest weight: ${latestWeight?.let { "%.1f kg".format(it.weightKg) } ?: "N/A"}")
             sb.appendLine("- Workouts (7d): ${workouts7d.size} (${workouts7d.take(3).joinToString { w -> val r = if (w.reps > 0) " ${w.reps}reps" else ""; val g = if (w.usedGps) " GPS" else ""; "${w.workoutType} ${w.durationSec / 60}m$r$g" }.ifEmpty { "none" }})")
             sb.appendLine()

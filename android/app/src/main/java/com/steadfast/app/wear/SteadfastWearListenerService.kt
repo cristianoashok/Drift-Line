@@ -125,7 +125,14 @@ class SteadfastWearListenerService : WearableListenerService() {
                         daylightMinutes = map.getInt(WearSyncContract.KEY_DAYLIGHT_MIN, 0),
                         lateNightLightMinutes = map.getInt(WearSyncContract.KEY_LATE_NIGHT_LIGHT_MIN, 0),
                         latestLux = if (map.containsKey(WearSyncContract.KEY_LATEST_LUX)) map.getDouble(WearSyncContract.KEY_LATEST_LUX) else null,
-                        baroPressureHpa = if (map.containsKey(WearSyncContract.KEY_BARO_PRESSURE_HPA)) map.getDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA) else null
+                        baroPressureHpa = if (map.containsKey(WearSyncContract.KEY_BARO_PRESSURE_HPA)) map.getDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA) else null,
+                        hrvRmssdMs = if (map.containsKey(WearSyncContract.KEY_HRV_RMSSD)) map.getDouble(WearSyncContract.KEY_HRV_RMSSD) else null,
+                        skinTempCelsius = if (map.containsKey(WearSyncContract.KEY_SKIN_TEMP)) map.getDouble(WearSyncContract.KEY_SKIN_TEMP) else null,
+                        spo2Percent = if (map.containsKey(WearSyncContract.KEY_SPO2_PCT)) map.getInt(WearSyncContract.KEY_SPO2_PCT) else null,
+                        bodyFatPct = if (map.containsKey(WearSyncContract.KEY_BODY_FAT_PCT)) map.getDouble(WearSyncContract.KEY_BODY_FAT_PCT) else null,
+                        skeletalMuscleMassKg = if (map.containsKey(WearSyncContract.KEY_SKELETAL_MUSCLE_KG)) map.getDouble(WearSyncContract.KEY_SKELETAL_MUSCLE_KG) else null,
+                        bodyWaterKg = if (map.containsKey(WearSyncContract.KEY_BODY_WATER_KG)) map.getDouble(WearSyncContract.KEY_BODY_WATER_KG) else null,
+                        bmrKcal = if (map.containsKey(WearSyncContract.KEY_BMR_KCAL)) map.getInt(WearSyncContract.KEY_BMR_KCAL) else null
                     )
                     prefs.saveWatchDailyStats(stats)
                     SteadfastLogger.i(
@@ -180,8 +187,8 @@ class SteadfastWearListenerService : WearableListenerService() {
             localHour24 = LocalTime.now().hour,
             streak = streak,
             health = null,
-            baselineRestingHr = 65.0,
-            baselineHrvMs = null,
+            baselineRestingHr = prefs.loadWatchDailyStats()?.restingHrBpm ?: 65.0,
+            baselineHrvMs = 45.0,
             latestWatchSignal = latestSignal,
             recentCravings = recentCravings,
             lastBalancedMealMs = db.getLastBalancedMealMs()
