@@ -12,9 +12,15 @@ import com.samsung.android.service.health.tracking.data.HealthTrackerType
 import com.samsung.android.service.health.tracking.data.TrackerUserProfile
 import com.samsung.android.service.health.tracking.data.ValueKey
 import com.steadfast.core.HealthMath
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 data class BioActiveUiState(
     val connected: Boolean = false,
@@ -59,6 +65,8 @@ class SamsungBioActiveManager(
     private var lastConnectionError: HealthTrackerException? = null
     private var biaSawFractionalProgress = false
     private var lastBiaLogKey: Pair<Int, Int>? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var biaPrepJob: Job? = null
 
     private val connectionListener = object : ConnectionListener {
         override fun onConnectionSuccess() {
@@ -294,10 +302,35 @@ class SamsungBioActiveManager(
                     return
                 }
 
+                // Samsung Health Sensor SDK BiaSet.STATUS codes:
+                // 0 = Done, 1/2 = Initializing, 23 = Measuring in progress
+                // 4 = Wrist electrode detached, 7/8/9 = Finger off side key, 10 = Watch loose, 11 = Dry skin
+                if (status !in setOf(0, 1, 2, 23)) {
+                    val reason = when (status) {
+                        4 -> "Wrist sensor loose (4): wear snug above wrist bone & retry"
+                        7 -> "Finger off top button (7): touch top & bottom right keys"
+                        8 -> "Finger off bottom button (8): touch top & bottom right keys"
+                        9 -> "Touch BOTH right side buttons lightly (9) & retry"
+                        10 -> "Watch too loose (10): tighten strap & retry"
+                        11 -> "Dry skin (11): moisten fingertips slightly & retry"
+                        else -> "BIA stopped (st=$status): check wrist fit & 2 buttons"
+                    }
+                    WatchLogger.w("BIA", "Terminal status st=$status -> $reason")
+                    stopBiaScan()
+                    startContinuousTrackers()
+                    WatchLogger.pushToPhone(appContext)
+                    _uiState.value = _uiState.value.copy(
+                        biaMeasuring = false,
+                        biaProgressPct = 0,
+                        statusNote = reason
+                    )
+                    return
+                }
+
                 val hint = when (status) {
-                    0 -> "BIA $progressPct%: keep 2 fingers on right buttons"
-                    1 -> "BIA $progressPct%: hold arms slightly apart"
-                    else -> "BIA $progressPct% (st=$status): touch both side metal keys lightly"
+                    23 -> "Measuring ($progressPct%): hold 2 buttons, arms apart"
+                    1, 2 -> "Connecting BIA ($progressPct%): stay worn snug on wrist"
+                    else -> "BIA $progressPct%: keep 2 fingers on right buttons"
                 }
                 _uiState.value = _uiState.value.copy(
                     biaProgressPct = progressPct,
@@ -440,6 +473,8 @@ class SamsungBioActiveManager(
 
     fun measureBiaOnce() {
         if (_uiState.value.biaMeasuring) {
+            biaPrepJob?.cancel()
+            biaPrepJob = null
             stopBiaScan()
             startContinuousTrackers()
             _uiState.value = _uiState.value.copy(biaMeasuring = false, statusNote = "BIA cancelled")
@@ -462,7 +497,6 @@ class SamsungBioActiveManager(
         lastBiaLogKey = null
 
         val p = healthStore.loadUserProfile()
-        WatchLogger.i("BIA", "Starting $type h=${p.heightCm} w=${p.weightKg} age=${p.ageYears} male=${p.isMale}")
         val profile = TrackerUserProfile.Builder()
             .setHeight(p.heightCm)
             .setWeight(p.weightKg)
@@ -470,24 +504,36 @@ class SamsungBioActiveManager(
             .setAge(p.ageYears)
             .build()
 
-        runCatching {
-            biaTracker = svc.getHealthTracker(type, profile).also {
-                it.setEventListener(biaListener)
+        biaPrepJob?.cancel()
+        biaPrepJob = scope.launch {
+            for (sec in 3 downTo 1) {
+                _uiState.value = _uiState.value.copy(
+                    biaMeasuring = true,
+                    biaProgressPct = 0,
+                    statusNote = "Wear watch snug; 2 fingers on right buttons in ${sec}s..."
+                )
+                delay(1_000L)
             }
-            WatchLogger.i("BIA", "Listener registered cleanly")
-            _uiState.value = _uiState.value.copy(
-                biaMeasuring = true,
-                biaProgressPct = 0,
-                statusNote = "BIA started: touch 2 right side keys (do not press)"
-            )
-        }.onFailure { err ->
-            WatchLogger.e("BIA", "getHealthTracker/setEventListener failed", err)
-            WatchLogger.pushToPhone(appContext)
-            startContinuousTrackers()
-            _uiState.value = _uiState.value.copy(
-                biaMeasuring = false,
-                statusNote = "BIA err: ${err.javaClass.simpleName}"
-            )
+            WatchLogger.i("BIA", "Starting $type h=${p.heightCm} w=${p.weightKg} age=${p.ageYears} male=${p.isMale}")
+            runCatching {
+                biaTracker = svc.getHealthTracker(type, profile).also {
+                    it.setEventListener(biaListener)
+                }
+                WatchLogger.i("BIA", "Listener registered cleanly")
+                _uiState.value = _uiState.value.copy(
+                    biaMeasuring = true,
+                    biaProgressPct = 0,
+                    statusNote = "BIA active: hold 2 right metal buttons (do not press)"
+                )
+            }.onFailure { err ->
+                WatchLogger.e("BIA", "getHealthTracker/setEventListener failed", err)
+                WatchLogger.pushToPhone(appContext)
+                startContinuousTrackers()
+                _uiState.value = _uiState.value.copy(
+                    biaMeasuring = false,
+                    statusNote = "BIA err: ${err.javaClass.simpleName}"
+                )
+            }
         }
     }
 
@@ -526,6 +572,8 @@ class SamsungBioActiveManager(
     }
 
     private fun stopBiaScan() {
+        biaPrepJob?.cancel()
+        biaPrepJob = null
         runCatching { biaTracker?.unsetEventListener() }
         biaTracker = null
     }
