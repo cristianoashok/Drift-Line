@@ -58,14 +58,11 @@ class UnlockStateMachine(
                 if (delta < remainingMs) {
                     remainingMs -= delta
                 } else {
-                    val overflow = delta - remainingMs
-                    if (overflow >= windowMs) {
-                        state = UnlockState.LOCKED
-                        remainingMs = 0L
-                    } else {
-                        state = UnlockState.UNLOCK_WINDOW_OPEN
-                        remainingMs = windowMs - overflow
-                    }
+                    // Countdown finished. Open a FRESH window from the moment we observe it.
+                    // Time beyond the countdown is dropped: the user may not have opened the
+                    // app at the exact minute the 48h ended, and must not be locked out for that.
+                    state = UnlockState.UNLOCK_WINDOW_OPEN
+                    remainingMs = windowMs
                 }
             }
             UnlockState.UNLOCK_WINDOW_OPEN -> {

@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Iterable
 
 DEFAULT_SOURCES = [
-    ("HaGeZi NSFW", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/nsfw.txt"),
-    ("StevenBlack Porn", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn/hosts"),
+    ("HaGeZi NSFW", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"),
+    ("StevenBlack Porn", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts"),
 ]
 
 _IGNORED_HOSTS = {
