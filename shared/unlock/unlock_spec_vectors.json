@@ -4,103 +4,345 @@
   "cases": [
     {
       "name": "initial_state_is_locked_and_blocks_loosening",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "CAN_LOOSEN", "wallMs": 1000, "monoMs": 1000, "expectAllowed": false, "expectState": "LOCKED" },
-        { "action": "APPLY_STRICT", "wallMs": 1000, "monoMs": 1000, "newDelayMs": 259200000, "expectAllowed": true, "expectDelayMs": 259200000 }
+        {
+          "action": "CAN_LOOSEN",
+          "wallMs": 1000,
+          "monoMs": 1000,
+          "expectAllowed": false,
+          "expectState": "LOCKED"
+        },
+        {
+          "action": "APPLY_STRICT",
+          "wallMs": 1000,
+          "monoMs": 1000,
+          "newDelayMs": 259200000,
+          "expectAllowed": true,
+          "expectDelayMs": 259200000
+        }
       ]
     },
     {
       "name": "cannot_shorten_delay_while_locked",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REDUCE_DELAY", "wallMs": 1000, "monoMs": 1000, "newDelayMs": 60000, "expectAllowed": false, "expectDelayMs": 172800000, "expectState": "LOCKED" }
+        {
+          "action": "REDUCE_DELAY",
+          "wallMs": 1000,
+          "monoMs": 1000,
+          "newDelayMs": 60000,
+          "expectAllowed": false,
+          "expectDelayMs": 172800000,
+          "expectState": "LOCKED"
+        }
       ]
     },
     {
       "name": "request_unlock_starts_48h_countdown",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000000, "monoMs": 50000, "expectState": "COUNTDOWN", "expectRemainingMs": 172800000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000000,
+          "monoMs": 50000,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 172800000
+        }
       ]
     },
     {
       "name": "wall_clock_tamper_forward_ignored",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000000, "monoMs": 50000 },
-        { "action": "TICK", "wallMs": 300000000, "monoMs": 3650000, "expectState": "COUNTDOWN", "expectRemainingMs": 169200000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000000,
+          "monoMs": 50000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 300000000,
+          "monoMs": 3650000,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 169200000
+        }
       ]
     },
     {
       "name": "cancel_countdown_returns_immediately_to_locked",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 1000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 86401000 },
-        { "action": "CANCEL_UNLOCK", "wallMs": 2000, "monoMs": 86402000, "expectState": "LOCKED", "expectRemainingMs": 0 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 1000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 86401000
+        },
+        {
+          "action": "CANCEL_UNLOCK",
+          "wallMs": 2000,
+          "monoMs": 86402000,
+          "expectState": "LOCKED",
+          "expectRemainingMs": 0
+        }
       ]
     },
     {
       "name": "completing_48h_opens_15m_unlock_window",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 10000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 172810000, "expectState": "UNLOCK_WINDOW_OPEN", "expectRemainingMs": 900000 },
-        { "action": "CAN_LOOSEN", "wallMs": 1000, "monoMs": 172810000, "expectAllowed": true }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 10000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 172810000,
+          "expectState": "UNLOCK_WINDOW_OPEN",
+          "expectRemainingMs": 900000
+        },
+        {
+          "action": "CAN_LOOSEN",
+          "wallMs": 1000,
+          "monoMs": 172810000,
+          "expectAllowed": true
+        }
       ]
     },
     {
       "name": "can_shorten_delay_only_when_window_open",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 10000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 172810000 },
-        { "action": "REDUCE_DELAY", "wallMs": 1000, "monoMs": 172815000, "newDelayMs": 86400000, "expectAllowed": true, "expectDelayMs": 86400000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 10000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 172810000
+        },
+        {
+          "action": "REDUCE_DELAY",
+          "wallMs": 1000,
+          "monoMs": 172815000,
+          "newDelayMs": 86400000,
+          "expectAllowed": true,
+          "expectDelayMs": 86400000
+        }
       ]
     },
     {
       "name": "unlock_window_expires_back_to_locked_after_15m",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 10000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 172810000, "expectState": "UNLOCK_WINDOW_OPEN" },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 173710000, "expectState": "LOCKED", "expectRemainingMs": 0 },
-        { "action": "CAN_LOOSEN", "wallMs": 1000, "monoMs": 173710000, "expectAllowed": false }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 10000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 172810000,
+          "expectState": "UNLOCK_WINDOW_OPEN"
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 173710000,
+          "expectState": "LOCKED",
+          "expectRemainingMs": 0
+        },
+        {
+          "action": "CAN_LOOSEN",
+          "wallMs": 1000,
+          "monoMs": 173710000,
+          "expectAllowed": false
+        }
       ]
     },
     {
       "name": "reboot_with_verified_network_time_advances_countdown",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000000, "monoMs": 500000, "netMs": 1000000000 },
-        { "action": "TICK", "wallMs": 37000000, "monoMs": 120000, "netMs": 1036000000, "expectState": "COUNTDOWN", "expectRemainingMs": 136800000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000000,
+          "monoMs": 500000,
+          "netMs": 1000000000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 37000000,
+          "monoMs": 120000,
+          "netMs": 1036000000,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 136800000
+        }
       ]
     },
     {
       "name": "reboot_without_network_time_yields_zero_gap_delta",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000000, "monoMs": 500000 },
-        { "action": "TICK", "wallMs": 999999999, "monoMs": 100000, "expectState": "COUNTDOWN", "expectRemainingMs": 172800000 },
-        { "action": "TICK", "wallMs": 999999999, "monoMs": 700000, "expectState": "COUNTDOWN", "expectRemainingMs": 172200000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000000,
+          "monoMs": 500000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 999999999,
+          "monoMs": 100000,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 172800000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 999999999,
+          "monoMs": 700000,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 172200000
+        }
       ]
     },
     {
       "name": "high_risk_pauses_countdown_until_risk_drops",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 1000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 3601000, "highRiskActive": true, "expectState": "COUNTDOWN", "expectRemainingMs": 172800000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 7201000, "highRiskActive": false, "expectState": "COUNTDOWN", "expectRemainingMs": 169200000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 1000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 3601000,
+          "highRiskActive": true,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 172800000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 7201000,
+          "highRiskActive": false,
+          "expectState": "COUNTDOWN",
+          "expectRemainingMs": 169200000
+        }
       ]
     },
     {
-      "name": "excess_countdown_elapsed_rolls_into_unlock_window_remainder",
-      "initialConfig": { "delayMs": 172800000, "windowMs": 900000, "pauseCountdownOnHighRisk": true },
+      "name": "excess_countdown_time_still_opens_full_window",
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
       "steps": [
-        { "action": "REQUEST_UNLOCK", "wallMs": 1000, "monoMs": 1000 },
-        { "action": "TICK", "wallMs": 1000, "monoMs": 173101000, "expectState": "UNLOCK_WINDOW_OPEN", "expectRemainingMs": 600000 }
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 1000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 173101000,
+          "expectState": "UNLOCK_WINDOW_OPEN",
+          "expectRemainingMs": 900000
+        }
+      ]
+    },
+    {
+      "name": "returning_days_after_countdown_still_gets_window",
+      "initialConfig": {
+        "delayMs": 172800000,
+        "windowMs": 900000,
+        "pauseCountdownOnHighRisk": true
+      },
+      "steps": [
+        {
+          "action": "REQUEST_UNLOCK",
+          "wallMs": 1000,
+          "monoMs": 1000
+        },
+        {
+          "action": "CAN_LOOSEN",
+          "wallMs": 1000,
+          "monoMs": 360001000,
+          "expectAllowed": true,
+          "expectState": "UNLOCK_WINDOW_OPEN",
+          "expectRemainingMs": 900000
+        },
+        {
+          "action": "TICK",
+          "wallMs": 1000,
+          "monoMs": 360601000,
+          "expectState": "UNLOCK_WINDOW_OPEN",
+          "expectRemainingMs": 300000
+        },
+        {
+          "action": "CAN_LOOSEN",
+          "wallMs": 1000,
+          "monoMs": 360901000,
+          "expectAllowed": false,
+          "expectState": "LOCKED"
+        }
       ]
     }
   ]

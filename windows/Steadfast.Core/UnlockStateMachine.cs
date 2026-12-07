@@ -66,17 +66,9 @@ public sealed class UnlockStateMachine
                 }
                 else
                 {
-                    long overflow = delta - RemainingMs;
-                    if (overflow >= WindowMs)
-                    {
-                        State = UnlockState.LOCKED;
-                        RemainingMs = 0L;
-                    }
-                    else
-                    {
-                        State = UnlockState.UNLOCK_WINDOW_OPEN;
-                        RemainingMs = WindowMs - overflow;
-                    }
+                    // Countdown finished: open a fresh window; extra elapsed time is dropped.
+                    State = UnlockState.UNLOCK_WINDOW_OPEN;
+                    RemainingMs = WindowMs;
                 }
                 break;
             case UnlockState.UNLOCK_WINDOW_OPEN:

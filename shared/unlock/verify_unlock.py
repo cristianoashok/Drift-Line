@@ -60,13 +60,9 @@ class UnlockStateMachine:
             if delta < self.remaining_ms:
                 self.remaining_ms -= delta
             else:
-                overflow = delta - self.remaining_ms
-                if overflow >= self.window_ms:
-                    self.state = UnlockState.LOCKED
-                    self.remaining_ms = 0
-                else:
-                    self.state = UnlockState.UNLOCK_WINDOW_OPEN
-                    self.remaining_ms = self.window_ms - overflow
+                # Countdown finished: open a fresh window; extra elapsed time is dropped.
+                self.state = UnlockState.UNLOCK_WINDOW_OPEN
+                self.remaining_ms = self.window_ms
         elif self.state == UnlockState.UNLOCK_WINDOW_OPEN:
             if delta >= self.remaining_ms:
                 self.state = UnlockState.LOCKED
