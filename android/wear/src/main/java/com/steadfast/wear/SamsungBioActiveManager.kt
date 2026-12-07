@@ -23,6 +23,7 @@ data class BioActiveUiState(
     val skinTempSupported: Boolean = false,
     val spo2Supported: Boolean = false,
     val biaSupported: Boolean = false,
+    val skinTempMeasuring: Boolean = false,
     val spo2Measuring: Boolean = false,
     val biaMeasuring: Boolean = false,
     val biaProgressPct: Int = 0,
@@ -188,6 +189,7 @@ class SamsungBioActiveManager(
                     stopSkinTempScan()
                     startContinuousTrackers()
                     _uiState.value = _uiState.value.copy(
+                        skinTempMeasuring = false,
                         statusNote = "Temp: ${"%.1f".format(temp)}°C"
                     )
                     return
@@ -319,7 +321,7 @@ class SamsungBioActiveManager(
     fun startContinuousTrackers() {
         val svc = service ?: return
         if (!_uiState.value.connected) return
-        if (_uiState.value.biaMeasuring || _uiState.value.spo2Measuring) return
+        if (_uiState.value.biaMeasuring || _uiState.value.spo2Measuring || _uiState.value.skinTempMeasuring) return
 
         val hrType = when {
             HealthTrackerType.HEART_RATE_CONTINUOUS in supportedTypes -> HealthTrackerType.HEART_RATE_CONTINUOUS
@@ -356,6 +358,12 @@ class SamsungBioActiveManager(
     }
 
     fun measureSkinTempOnce() {
+        if (_uiState.value.skinTempMeasuring) {
+            stopSkinTempScan()
+            startContinuousTrackers()
+            _uiState.value = _uiState.value.copy(skinTempMeasuring = false, statusNote = "Temp cancelled")
+            return
+        }
         val svc = service ?: return
         val type = when {
             HealthTrackerType.SKIN_TEMPERATURE_ON_DEMAND in supportedTypes -> HealthTrackerType.SKIN_TEMPERATURE_ON_DEMAND
@@ -372,10 +380,16 @@ class SamsungBioActiveManager(
             skinTempDemandTracker = svc.getHealthTracker(type).also {
                 it.setEventListener(skinTempOnDemandListener)
             }
-            _uiState.value = _uiState.value.copy(statusNote = "Reading skin temp...")
+            _uiState.value = _uiState.value.copy(
+                skinTempMeasuring = true,
+                statusNote = "Reading skin temp..."
+            )
         }.onFailure { err ->
             startContinuousTrackers()
-            _uiState.value = _uiState.value.copy(statusNote = "Temp err: ${err.javaClass.simpleName}")
+            _uiState.value = _uiState.value.copy(
+                skinTempMeasuring = false,
+                statusNote = "Temp err: ${err.javaClass.simpleName}"
+            )
         }
     }
 
@@ -479,7 +493,11 @@ class SamsungBioActiveManager(
         stopSkinTempScan()
         stopSpo2Scan()
         stopBiaScan()
-        _uiState.value = _uiState.value.copy(spo2Measuring = false, biaMeasuring = false)
+        _uiState.value = _uiState.value.copy(
+            skinTempMeasuring = false,
+            spo2Measuring = false,
+            biaMeasuring = false
+        )
     }
 
     private fun stopSkinTempScan() {
@@ -513,6 +531,7 @@ class SamsungBioActiveManager(
             HealthTracker.TrackerError.SDK_POLICY_ERROR -> "$source: enable Health Platform Dev mode"
         }
         _uiState.value = _uiState.value.copy(
+            skinTempMeasuring = false,
             spo2Measuring = false,
             biaMeasuring = false,
             statusNote = note,

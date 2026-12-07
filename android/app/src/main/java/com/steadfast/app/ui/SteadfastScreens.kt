@@ -1,6 +1,16 @@
 package com.steadfast.app.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,9 +18,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MonitorHeart
+import androidx.compose.material.icons.filled.Nightlight
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -20,11 +43,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,10 +61,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.steadfast.core.CravingCategory
@@ -66,261 +95,414 @@ fun DashboardTab(
     onStopUrgeSurf: () -> Unit
 ) {
     var showCravingDialog by remember { mutableStateOf(false) }
+    val pulseTransition = rememberInfiniteTransition(label = "orbPulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.72f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (state.isRefreshingHealth) 650 else 1800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "orbAlpha"
+    )
+    val cardBorder = BorderStroke(1.dp, Color(0xFF262A34))
+    val darkTileBg = Color(0xFF15171C)
+    val watchSig = state.latestWatchSignal
+    val wStats = state.watchDailyStats
+    val watchOnline = watchSig != null || wStats != null
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B0C0F))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (state.guardBanner != null) {
             item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF45161B)),
+                    border = BorderStroke(1.dp, Color(0xFF991B1B)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
                     Text(
                         text = state.guardBanner,
-                        modifier = Modifier.padding(12.dp),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(14.dp),
+                        color = Color(0xFFFECACA),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
-        // Risk Score Card
+        // Top minimal status bar
         item {
-            val containerColor = when (state.risk.tier) {
-                RiskTier.LOW -> Color(0xFFE8F5E9)
-                RiskTier.ELEVATED -> Color(0xFFFFF8E1)
-                RiskTier.HIGH -> Color(0xFFFFEBEE)
-                RiskTier.CRITICAL -> Color(0xFFFFCDD2)
-            }
-            Card(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = containerColor)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Risk Level: ${state.risk.tier} (${state.risk.score}/100)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    if (state.risk.factors.isEmpty()) {
-                        Text("No elevated risk factors right now. Keep eating steady meals.")
-                    } else {
-                        state.risk.factors.forEach { f -> Text("• $f") }
-                    }
-                    if (state.risk.shouldPauseDeliveryApps) {
-                        Text("Delivery-app guard active at this risk tier.", fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-        }
-
-        // Daily Readiness / Energy Score Card
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFE3F2FD))
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Daily Readiness: ${state.readiness.score}/100 (${state.readiness.label})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    state.readiness.highlights.take(3).forEach { h ->
-                        Text("• $h", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-
-        // Streaks Card (highlighting Week 2 danger zone)
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Current Streaks", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("${state.streak.pornFreeDays} days", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            Text("Porn-free")
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("${state.streak.sugarFreeDays} days", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                            Text("Added-sugar-free")
-                        }
-                    }
-                    if (state.streak.pornFreeDays in 7..14 || state.streak.sugarFreeDays in 7..14) {
+                Surface(
+                    color = darkTileBg,
+                    shape = RoundedCornerShape(50),
+                    border = cardBorder
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (watchOnline) Color(0xFF10B981) else Color(0xFFF59E0B))
+                        )
                         Text(
-                            text = "Week-2 Danger Zone (Days 7–14): cravings peak now and then fade. Use Urge Surfing when a wave hits.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = if (watchOnline) "Watch 7 • Live" else "Watch 7 • Standby",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
+                Surface(
+                    onClick = { if (!state.isRefreshingHealth) onRefreshHealth() },
+                    color = Color(0xFF1C1F26),
+                    shape = RoundedCornerShape(50),
+                    border = cardBorder
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (state.isRefreshingHealth) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                            Text("Syncing", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        } else {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(15.dp), tint = Color.White)
+                            Text("Sync", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                        }
+                    }
+                }
             }
         }
 
-        // Quick Action Row: Log Craving + 90s Urge Surfing
+        // Glowing Hero Orb (Readiness + Live Pulse + Tap to Sync)
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Right-Now Tools", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    if (state.urgeSurfRemainingSec > 0) {
+            val riskTint = when (state.risk.tier) {
+                RiskTier.LOW -> Color(0xFF10B981)
+                RiskTier.ELEVATED -> Color(0xFFF59E0B)
+                RiskTier.HIGH -> Color(0xFFF97316)
+                RiskTier.CRITICAL -> Color(0xFFEF4444)
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(214.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    Color(0xFF232836).copy(alpha = pulseAlpha),
+                                    Color(0xFF111318),
+                                    Color(0xFF0B0C0F)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 1.5.dp,
+                            brush = Brush.verticalGradient(
+                                listOf(
+                                    Color.White.copy(alpha = 0.28f),
+                                    Color(0xFF282C36)
+                                )
+                            ),
+                            shape = CircleShape
+                        )
+                        .clickable(enabled = !state.isRefreshingHealth) { onRefreshHealth() }
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(20.dp)
+                    ) {
                         Text(
-                            text = "Urge Surfing Timer: ${state.urgeSurfRemainingSec}s — breathe slow (4s in, 6s out). Cravings crest and fall.",
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "Readiness ${state.readiness.score}/100 • ${state.readiness.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9CA3AF)
+                        )
+                        if (state.isRefreshingHealth) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 2.5.dp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Syncing Watch...",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        } else {
+                            Text(
+                                text = if (watchSig != null) "${watchSig.heartRateBpm.toInt()} bpm" else "Tap to sync",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                textAlign = TextAlign.Center
+                            )
+                            val sub = if (watchSig != null) {
+                                val zone = HealthMath.classifyHrZone(watchSig.heartRateBpm).label
+                                val mov = if (watchSig.isMovingOrExercising) "Active" else "Resting"
+                                "$zone • $mov"
+                            } else {
+                                "Pull live Watch 7 sensors"
+                            }
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFD1D5DB)
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(8.dp, 16.dp, 12.dp, 18.dp, 9.dp).forEachIndexed { idx, h ->
+                                val barScale = if (state.isRefreshingHealth || watchSig != null) {
+                                    if (idx % 2 == 0) pulseAlpha else 1.05f - pulseAlpha * 0.4f
+                                } else 0.45f
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(h * barScale.coerceIn(0.4f, 1.1f))
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color.White.copy(alpha = 0.85f))
+                                )
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    color = riskTint.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, riskTint.copy(alpha = 0.4f))
+                ) {
+                    Text(
+                        text = "Risk: ${state.risk.tier} (${state.risk.score}/100)" +
+                            if (state.risk.factors.isNotEmpty()) " • ${state.risk.factors.first()}" else " • Balanced",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = riskTint,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        // Running Urge Surfing Banner (when active)
+        if (state.urgeSurfRemainingSec > 0) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1D1A2B)),
+                    border = BorderStroke(1.dp, Color(0xFF7C3AED)),
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Urge Surfing • ${state.urgeSurfRemainingSec}s", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("4s in • 6s out", style = MaterialTheme.typography.bodySmall, color = Color(0xFFC4B5FD))
+                        }
+                        LinearProgressIndicator(
+                            progress = { ((90 - state.urgeSurfRemainingSec) / 90f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                            color = Color(0xFFA78BFA),
+                            trackColor = Color(0xFF2E2942)
                         )
                         OutlinedButton(onClick = onStopUrgeSurf, modifier = Modifier.fillMaxWidth()) {
                             Text("End Timer Early")
                         }
+                    }
+                }
+            }
+        }
+
+        // Section Header: Explore
+        item {
+            Text(
+                text = "Explore",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+
+        // Row 1: Heart & HRV | Activity & Baro
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val hrHead = watchSig?.let { "${it.heartRateBpm.toInt()} bpm" }
+                    ?: wStats?.avgHrBpm?.let { "${it.toInt()} avg" } ?: "—"
+                val hrvTxt = wStats?.hrvRmssdMs?.let { "${it.toInt()} ms HRV" } ?: "HRV syncing"
+                val restTxt = wStats?.restingHrBpm?.let { "Rest ${it.toInt()}" } ?: "Rest —"
+                DarkMetricTile(
+                    title = "Heart & HRV",
+                    headline = hrHead,
+                    subtitle = "$restTxt • $hrvTxt\nZones ${wStats?.zoneFatBurnMin ?: 0}/${wStats?.zoneCardioMin ?: 0}/${wStats?.zonePeakMin ?: 0}m",
+                    badgeColor = Color(0xFFE11D48),
+                    icon = Icons.Default.Favorite,
+                    modifier = Modifier.weight(1f)
+                )
+
+                val totalSteps = if (wStats != null) state.day1SeedSteps + wStats.stepsDaily else 0L
+                val distKm = "%.2f".format((wStats?.distanceMetersDaily ?: 0.0) / 1000.0)
+                val baroTxt = wStats?.baroPressureHpa?.let { "${it.toInt()} hPa" } ?: "—"
+                DarkMetricTile(
+                    title = "Activity & Baro",
+                    headline = if (wStats != null) "$totalSteps" else "—",
+                    subtitle = "${wStats?.caloriesDaily?.toInt() ?: 0} kcal • $distKm km\n${"%.1f".format(wStats?.floorsDaily ?: 0.0)} flr • $baroTxt",
+                    badgeColor = Color(0xFF10B981),
+                    icon = Icons.Default.DirectionsWalk,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Row 2: Sleep & Light | BioActive & BIA
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val sleepMin = wStats?.sleepMinutesEstimated ?: state.healthResult?.todaySnapshot?.sleepMinutes
+                val sleepHead = sleepMin?.let { "${it / 60}h ${it % 60}m" } ?: "Overnight"
+                val luxNow = wStats?.latestLux?.let { "${it.toInt()} lx" } ?: "—"
+                DarkMetricTile(
+                    title = "Sleep & Light",
+                    headline = sleepHead,
+                    subtitle = "Sun ${wStats?.daylightMinutes ?: 0}m • Night ${wStats?.lateNightLightMinutes ?: 0}m\nAmbient: $luxNow",
+                    badgeColor = Color(0xFF6366F1),
+                    icon = Icons.Default.Nightlight,
+                    modifier = Modifier.weight(1f)
+                )
+
+                val tempTxt = wStats?.skinTempCelsius?.let { "${"%.1f".format(it)}°C" } ?: "—"
+                val spo2Txt = wStats?.spo2Percent?.let { "$it%" } ?: "—"
+                val bfTxt = wStats?.bodyFatPct?.let { "${"%.1f".format(it)}% BF" } ?: "Scan BIA"
+                DarkMetricTile(
+                    title = "BioActive & BIA",
+                    headline = if (wStats?.bodyFatPct != null) bfTxt else tempTxt,
+                    subtitle = "Skin $tempTxt • SpO₂ $spo2Txt\nMuscle ${wStats?.skeletalMuscleMassKg?.let { "${"%.1f".format(it)}kg" } ?: "—"}",
+                    badgeColor = Color(0xFF0EA5E9),
+                    icon = Icons.Default.MonitorHeart,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Row 3: Streaks | Hydration (tap +250ml)
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DarkMetricTile(
+                    title = "Streaks",
+                    headline = "${state.streak.pornFreeDays}d / ${state.streak.sugarFreeDays}d",
+                    subtitle = if (state.streak.pornFreeDays in 7..14 || state.streak.sugarFreeDays in 7..14) {
+                        "Porn-free / Sugar-free\nWeek-2 peak window"
                     } else {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { showCravingDialog = true }, modifier = Modifier.weight(1f)) {
-                                Text("Log Craving")
-                            }
-                            OutlinedButton(onClick = onStartUrgeSurf, modifier = Modifier.weight(1f)) {
-                                Text("90s Urge Surf")
-                            }
+                        "Porn-free / Sugar-free\nSteady momentum"
+                    },
+                    badgeColor = Color(0xFFF59E0B),
+                    icon = Icons.Default.LocalFireDepartment,
+                    modifier = Modifier.weight(1f)
+                )
+
+                DarkMetricTile(
+                    title = "Hydration",
+                    headline = "${state.waterMlToday} ml",
+                    subtitle = "Goal 2500 ml\nTap tile for +250 ml",
+                    badgeColor = Color(0xFF8B5CF6),
+                    icon = Icons.Default.WaterDrop,
+                    onClick = { onAddWater(250) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // Quick Actions Row
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = darkTileBg),
+                border = cardBorder,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF7C3AED)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Bolt, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        }
+                        Text("Quick Actions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { showCravingDialog = true }, modifier = Modifier.weight(1f)) {
+                            Text("Log Craving", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onStartUrgeSurf, modifier = Modifier.weight(1f), enabled = state.urgeSurfRemainingSec == 0) {
+                            Text("90s Surf", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onOpenHealthConnect) {
+                            Text("HC", maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        // Health Connect Card
+        // Workouts & Optional Health Connect Status
         item {
             val hr = state.healthResult
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Galaxy Watch Core (Live)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onRefreshHealth,
-                            enabled = !state.isRefreshingHealth,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (state.isRefreshingHealth) "Syncing..." else "Refresh Sync", maxLines = 1)
-                        }
-                        OutlinedButton(onClick = onOpenHealthConnect) {
-                            Text("HC Backup", maxLines = 1)
-                        }
-                    }
-                    val watchSig = state.latestWatchSignal
-                    if (watchSig != null) {
-                        val stateStr = if (watchSig.isMovingOrExercising) "Moving" else "Sedentary"
-                        val zoneStr = HealthMath.classifyHrZone(watchSig.heartRateBpm).label
-                        Text(
-                            "Live Watch HR: ${watchSig.heartRateBpm.toInt()} bpm ($zoneStr • $stateStr) at ${shortTimeFmt.format(Instant.ofEpochMilli(watchSig.timestampMs))}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Text(
-                            "Live Watch HR: waiting for watch sample...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    val wStats = state.watchDailyStats
-                    if (wStats != null) {
-                        val totalSteps = state.day1SeedSteps + wStats.stepsDaily
-                        val stepsLabel = if (state.day1SeedSteps > 0L) {
-                            "Steps Today (Watch Core): $totalSteps (+${wStats.stepsDaily} live)"
-                        } else {
-                            "Steps Today (Watch Core): $totalSteps"
-                        }
-                        Text(
-                            stepsLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val distKm = "%.2f".format(wStats.distanceMetersDaily / 1000.0)
-                        val floorsStr = "%.1f".format(wStats.floorsDaily)
-                        val baroVal = wStats.baroPressureHpa
-                        val baroStr = if (baroVal != null) " • ${"%.1f".format(baroVal)} hPa" else ""
-                        Text("Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • $floorsStr floors • ${wStats.activeMinutes}m active$baroStr")
-                        val luxVal = wStats.latestLux
-                        val luxStr = if (luxVal != null) " (${luxVal.toInt()} lx now)" else ""
-                        Text(
-                            "Circadian Light: ${wStats.daylightMinutes}m sun • ${wStats.lateNightLightMinutes}m night light$luxStr",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text("Watch State: ${wStats.activityState}")
-                        val watchAvgHr = wStats.avgHrBpm
-                        val watchRestHr = wStats.restingHrBpm
-                        val watchMinHr = wStats.minHrBpm
-                        val watchMaxHr = wStats.maxHrBpm
-                        if (watchAvgHr != null || watchRestHr != null) {
-                            val avgStr = watchAvgHr?.toInt()?.toString() ?: "?"
-                            val restStr = watchRestHr?.toInt()?.toString() ?: "?"
-                            val rangeStr = if (watchMinHr != null && watchMaxHr != null) {
-                                " (${watchMinHr.toInt()}–${watchMaxHr.toInt()})"
-                            } else ""
-                            Text("Watch HR Summary: Avg $avgStr • Rest $restStr bpm$rangeStr")
-                        }
-                        Text(
-                            "HR Zones: Fat Burn ${wStats.zoneFatBurnMin}m • Cardio ${wStats.zoneCardioMin}m • Peak ${wStats.zonePeakMin}m",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        val watchSleep = wStats.sleepMinutesEstimated
-                        if (watchSleep != null) {
-                            Text("Sleep (Watch Core): ${watchSleep / 60}h ${watchSleep % 60}m")
-                        }
-                        val hrvVal = wStats.hrvRmssdMs
-                        val skinVal = wStats.skinTempCelsius
-                        val spo2Val = wStats.spo2Percent
-                        if (hrvVal != null || skinVal != null || spo2Val != null) {
-                            val hrvText = hrvVal?.let { "HRV ${it.toInt()} ms" } ?: "HRV —"
-                            val tempText = skinVal?.let { "Skin ${"%.1f".format(it)}°C" } ?: "Skin —"
-                            val spo2Text = spo2Val?.let { "SpO₂ $it%" } ?: "SpO₂ —"
-                            Text(
-                                "BioActive: $hrvText • $tempText • $spo2Text",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                        val biaBf = wStats.bodyFatPct
-                        val biaMuscle = wStats.skeletalMuscleMassKg
-                        val biaWater = wStats.bodyWaterKg
-                        val biaBmr = wStats.bmrKcal
-                        if (biaBf != null || biaMuscle != null) {
-                            val bfStr = biaBf?.let { "${"%.1f".format(it)}% BF" } ?: "—"
-                            val mStr = biaMuscle?.let { "${"%.1f".format(it)}kg muscle" } ?: "—"
-                            val wStr = biaWater?.let { "${"%.1f".format(it)}kg water" } ?: "—"
-                            val bmrStr = biaBmr?.let { "$it kcal BMR" } ?: "—"
-                            Text(
-                                "Watch BIA: $bfStr • $mStr • $wStr • $bmrStr",
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
-                    } else {
-                        Text(
-                            "Steps & Calories (Watch Core): waiting for Watch Passive sync...",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = darkTileBg),
+                border = cardBorder,
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Workouts & Recovery", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = Color.White)
+                    state.readiness.highlights.take(3).forEach { h ->
+                        Text("• $h", style = MaterialTheme.typography.bodySmall, color = Color(0xFFD1D5DB))
                     }
                     if (state.workouts7d.isNotEmpty()) {
-                        Text("Recent Watch Workouts:", fontWeight = FontWeight.Medium)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = Color(0xFF262A34))
                         state.workouts7d.take(3).forEach { w ->
                             val mins = (w.durationSec / 60L).coerceAtLeast(1L)
-                            val hrText = w.avgHrBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
+                            val hrText = w.avgHrBpm?.let { " • ${it.toInt()} bpm" } ?: ""
                             val repsText = if (w.reps > 0) " • ${w.reps} reps" else ""
                             val gpsText = if (w.usedGps) " • GPS" else ""
                             Text(
                                 "• ${w.workoutType} (${mins}m • ${w.calories.toInt()} kcal$hrText$repsText$gpsText)",
-                                style = MaterialTheme.typography.bodySmall
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White
                             )
                         }
+                    } else {
+                        Text(
+                            "No watch workouts recorded yet. Start Walk, Run, Strength, or Bike on your Watch 7.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF9CA3AF)
+                        )
                     }
                     if (hr == null || !hr.hasPermissions) {
-                        Text(
-                            "Optional Health Connect backup not connected yet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                         if (hr?.needsProviderUpdate == true) {
                             OutlinedButton(onClick = onInstallHealthConnect) {
                                 Text("Install / Update Health Connect")
@@ -330,64 +512,6 @@ fun DashboardTab(
                                 Text("Optional: Link Health Connect")
                             }
                         }
-                    } else {
-                        val snap = hr.todaySnapshot
-                        val hcSleep = snap?.sleepMinutes
-                        if (wStats?.sleepMinutesEstimated == null) {
-                            val sleepText = hcSleep?.let { "${it / 60}h ${it % 60}m" } ?: "Tracking overnight via watch"
-                            val avgSleepText = hr.avgSleepMinutes7d?.let { " (7d avg: ${it / 60}h ${it % 60}m)" } ?: ""
-                            Text("Sleep last night: $sleepText$avgSleepText")
-                        }
-                        val exercises = snap?.exercises.orEmpty()
-                        if (exercises.isNotEmpty()) {
-                            Text("Today's auto-detected workouts:", fontWeight = FontWeight.Medium)
-                            exercises.forEach { ex ->
-                                val mins = ((ex.endMs - ex.startMs) / 60_000L).coerceAtLeast(1L)
-                                val hrPart = ex.avgHeartRateBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
-                                Text("• ${ex.title} (${mins}m$hrPart)", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        Text(
-                            "HC Backup — Steps: ${snap?.steps ?: 0} • Resting avg: ${snap?.restingHeartRateBpm?.toInt() ?: "?"} bpm",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // Hydration & Body Quick Card
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Hydration & Body", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Water today: ${state.waterMlToday} / 2500 ml")
-                    LinearProgressIndicator(
-                        progress = { (state.waterMlToday / 2500f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onAddWater(250) }, modifier = Modifier.weight(1f)) {
-                            Text("+250 ml")
-                        }
-                        OutlinedButton(onClick = { onAddWater(500) }, modifier = Modifier.weight(1f)) {
-                            Text("+500 ml")
-                        }
-                    }
-                    val latestWeight = state.weights.firstOrNull()
-                    if (latestWeight != null) {
-                        val bfStr = latestWeight.bodyFatPct?.let { " • ${"%.1f".format(it)}% body fat" } ?: ""
-                        Text(
-                            "Latest Weight: ${"%.1f".format(latestWeight.weightKg)} kg$bfStr",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    } else {
-                        Text(
-                            "Log your weight & body fat in the Health tab.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
                 }
             }
@@ -981,7 +1105,7 @@ fun LogsTab(
             items(state.logLines) { line ->
                 val textColor = when {
                     "[E/" in line -> MaterialTheme.colorScheme.error
-                    "[W/" in line -> Color(0xFFB26A00)
+                    "[W/" in line -> Color(0xFFFBBF24)
                     else -> MaterialTheme.colorScheme.onSurface
                 }
                 Text(
@@ -991,6 +1115,62 @@ fun LogsTab(
                     color = textColor
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun DarkMetricTile(
+    title: String,
+    headline: String,
+    subtitle: String,
+    badgeColor: Color,
+    icon: ImageVector,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    Card(
+        modifier = modifier.then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF15171C)),
+        border = BorderStroke(1.dp, Color(0xFF262A34)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White
+            )
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF9CA3AF),
+                lineHeight = 16.sp
+            )
         }
     }
 }

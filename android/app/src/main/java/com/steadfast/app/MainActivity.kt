@@ -26,11 +26,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.health.connect.client.PermissionController
 import com.steadfast.app.guard.DeliveryGuardAccessibilityService
 import com.steadfast.app.guard.SteadfastDeviceAdminReceiver
@@ -42,6 +45,27 @@ import com.steadfast.app.ui.ShieldTab
 import com.steadfast.app.ui.SteadfastViewModel
 import com.steadfast.app.vpn.SteadfastVpnService
 
+private val SteadfastDarkColors = darkColorScheme(
+    primary = Color(0xFFFFFFFF),
+    onPrimary = Color(0xFF0B0C0F),
+    primaryContainer = Color(0xFF232732),
+    onPrimaryContainer = Color(0xFFFFFFFF),
+    secondary = Color(0xFFA78BFA),
+    onSecondary = Color(0xFF0B0C0F),
+    secondaryContainer = Color(0xFF1F232C),
+    onSecondaryContainer = Color(0xFFF3F4F6),
+    background = Color(0xFF0B0C0F),
+    onBackground = Color(0xFFF3F4F6),
+    surface = Color(0xFF14161B),
+    onSurface = Color(0xFFF3F4F6),
+    surfaceVariant = Color(0xFF1C1F26),
+    onSurfaceVariant = Color(0xFF9CA3AF),
+    outline = Color(0xFF282C36),
+    error = Color(0xFFF87171),
+    errorContainer = Color(0xFF45161B),
+    onErrorContainer = Color(0xFFFECACA)
+)
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: SteadfastViewModel by viewModels()
@@ -51,7 +75,7 @@ class MainActivity : ComponentActivity() {
         handleGuardIntent(intent)
 
         setContent {
-            MaterialTheme {
+            MaterialTheme(colorScheme = SteadfastDarkColors) {
                 val state by viewModel.uiState.collectAsState()
 
                 val healthPermLauncher = rememberLauncherForActivityResult(
@@ -69,37 +93,50 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Scaffold(
+                    containerColor = Color(0xFF0B0C0F),
                     bottomBar = {
-                        NavigationBar {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = Color(0xFF0B0C0F),
+                            selectedTextColor = Color(0xFFFFFFFF),
+                            indicatorColor = Color(0xFFFFFFFF),
+                            unselectedIconColor = Color(0xFF71717A),
+                            unselectedTextColor = Color(0xFF71717A)
+                        )
+                        NavigationBar(containerColor = Color(0xFF0F1115)) {
                             NavigationBarItem(
                                 selected = state.selectedTab == 0,
                                 onClick = { viewModel.selectTab(0) },
                                 icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                                label = { Text("Hub") }
+                                label = { Text("Hub") },
+                                colors = navColors
                             )
                             NavigationBarItem(
                                 selected = state.selectedTab == 1,
                                 onClick = { viewModel.selectTab(1) },
                                 icon = { Icon(Icons.Default.List, contentDescription = "Health") },
-                                label = { Text("Health") }
+                                label = { Text("Health") },
+                                colors = navColors
                             )
                             NavigationBarItem(
                                 selected = state.selectedTab == 2,
                                 onClick = { viewModel.selectTab(2) },
                                 icon = { Icon(Icons.Default.AutoAwesome, contentDescription = "AI") },
-                                label = { Text("Coach") }
+                                label = { Text("Coach") },
+                                colors = navColors
                             )
                             NavigationBarItem(
                                 selected = state.selectedTab == 3,
                                 onClick = { viewModel.selectTab(3) },
                                 icon = { Icon(Icons.Default.Security, contentDescription = "Shield") },
-                                label = { Text("Shield") }
+                                label = { Text("Shield") },
+                                colors = navColors
                             )
                             NavigationBarItem(
                                 selected = state.selectedTab == 4,
                                 onClick = { viewModel.selectTab(4) },
                                 icon = { Icon(Icons.Default.BugReport, contentDescription = "Logs") },
-                                label = { Text("Logs") }
+                                label = { Text("Logs") },
+                                colors = navColors
                             )
                         }
                     }

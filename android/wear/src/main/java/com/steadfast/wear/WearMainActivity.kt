@@ -11,12 +11,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,7 +30,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -41,6 +48,8 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Button
 import androidx.wear.compose.material.ButtonDefaults
+import androidx.wear.compose.material.CircularProgressIndicator
+import androidx.wear.compose.material.Colors
 import androidx.wear.compose.material.MaterialTheme
 import androidx.wear.compose.material.PositionIndicator
 import androidx.wear.compose.material.Scaffold
@@ -194,11 +203,26 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         }
 
         setContent {
-            MaterialTheme {
+            val wearDarkColors = Colors(
+                primary = Color(0xFFFFFFFF),
+                primaryVariant = Color(0xFFD1D5DB),
+                secondary = Color(0xFF232732),
+                secondaryVariant = Color(0xFF1A1D25),
+                background = Color(0xFF090A0D),
+                surface = Color(0xFF15171C),
+                error = Color(0xFFEF4444),
+                onPrimary = Color(0xFF090A0D),
+                onSecondary = Color(0xFFFFFFFF),
+                onBackground = Color(0xFFF3F4F6),
+                onSurface = Color(0xFFF3F4F6),
+                onSurfaceVariant = Color(0xFF9CA3AF),
+                onError = Color(0xFFFFFFFF)
+            )
+            MaterialTheme(colors = wearDarkColors) {
                 val workoutUi by workoutManager.uiState.collectAsState()
                 val bioUi by bioActiveManager.uiState.collectAsState()
-                LaunchedEffect(bioUi.biaMeasuring, bioUi.spo2Measuring) {
-                    if (bioUi.biaMeasuring || bioUi.spo2Measuring) {
+                LaunchedEffect(bioUi.biaMeasuring, bioUi.spo2Measuring, bioUi.skinTempMeasuring) {
+                    if (bioUi.biaMeasuring || bioUi.spo2Measuring || bioUi.skinTempMeasuring) {
                         hrSensor?.let { sensorManager.unregisterListener(this@WearMainActivity, it) }
                     } else if (sensorGranted) {
                         hrSensor?.let { sensorManager.registerListener(this@WearMainActivity, it, SensorManager.SENSOR_DELAY_NORMAL) }
@@ -508,28 +532,106 @@ private fun WearDashboardScreen(
         positionIndicator = { PositionIndicator(scalingLazyListState = listState) }
     ) {
         ScalingLazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().background(Color(0xFF090A0D)),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             item {
+                val isAnyTaskRunning = bioUi.biaMeasuring || bioUi.spo2Measuring || bioUi.skinTempMeasuring ||
+                    workoutUi.isActive || surfRemainingSec > 0
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = if (surfRemainingSec > 0) "Breathe: ${surfRemainingSec}s" else statusText,
-                        textAlign = TextAlign.Center,
-                        fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.title3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isAnyTaskRunning) {
+                            if (bioUi.biaMeasuring && bioUi.biaProgressPct > 0) {
+                                CircularProgressIndicator(
+                                    progress = (bioUi.biaProgressPct / 100f).coerceIn(0f, 1f),
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.5.dp,
+                                    indicatorColor = Color(0xFF38BDF8),
+                                    trackColor = Color(0xFF282C36)
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.5.dp,
+                                    indicatorColor = Color(0xFFA78BFA),
+                                    trackColor = Color(0xFF282C36)
+                                )
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (liveHrBpm > 0.0) Color(0xFF10B981) else Color(0xFFF59E0B))
+                            )
+                        }
+                        Text(
+                            text = if (surfRemainingSec > 0) "Breathe: ${surfRemainingSec}s" else statusText,
+                            textAlign = TextAlign.Center,
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.title3
+                        )
+                    }
                     Text(
                         text = syncStatus,
                         textAlign = TextAlign.Center,
+                        color = Color(0xFF9CA3AF),
                         style = MaterialTheme.typography.caption2,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+            }
+
+            if (bioUi.biaMeasuring || bioUi.spo2Measuring || bioUi.skinTempMeasuring) {
+                val scanTitle = when {
+                    bioUi.biaMeasuring -> "BIA Scan • ${bioUi.biaProgressPct}%"
+                    bioUi.spo2Measuring -> "SpO2 Scanning..."
+                    else -> "Reading Temp..."
+                }
+                val cancelScan = when {
+                    bioUi.biaMeasuring -> onMeasureBia
+                    bioUi.spo2Measuring -> onMeasureSpo2
+                    else -> onMeasureTemp
+                }
+                item {
+                    TitleCard(
+                        onClick = cancelScan,
+                        title = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (bioUi.biaMeasuring && bioUi.biaProgressPct > 0) {
+                                    CircularProgressIndicator(
+                                        progress = (bioUi.biaProgressPct / 100f).coerceIn(0f, 1f),
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 3.dp,
+                                        indicatorColor = Color(0xFF38BDF8),
+                                        trackColor = Color(0xFF282C36)
+                                    )
+                                } else {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 3.dp,
+                                        indicatorColor = Color(0xFF38BDF8),
+                                        trackColor = Color(0xFF282C36)
+                                    )
+                                }
+                                Text(scanTitle, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    ) {
+                        Text(bioUi.statusNote, style = MaterialTheme.typography.caption1)
+                        Text("Tap card to cancel", style = MaterialTheme.typography.caption2, color = Color(0xFF9CA3AF))
+                    }
                 }
             }
 
@@ -680,8 +782,8 @@ private fun WearDashboardScreen(
                     Button(
                         onClick = onMeasureTemp,
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.secondaryButtonColors()
-                    ) { Text("Temp") }
+                        colors = if (bioUi.skinTempMeasuring) ButtonDefaults.primaryButtonColors() else ButtonDefaults.secondaryButtonColors()
+                    ) { Text(if (bioUi.skinTempMeasuring) "Stop" else "Temp") }
                     Button(
                         onClick = onMeasureSpo2,
                         modifier = Modifier.weight(1f),
