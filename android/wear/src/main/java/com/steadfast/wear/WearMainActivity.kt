@@ -197,6 +197,13 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
             MaterialTheme {
                 val workoutUi by workoutManager.uiState.collectAsState()
                 val bioUi by bioActiveManager.uiState.collectAsState()
+                LaunchedEffect(bioUi.biaMeasuring, bioUi.spo2Measuring) {
+                    if (bioUi.biaMeasuring || bioUi.spo2Measuring) {
+                        hrSensor?.let { sensorManager.unregisterListener(this@WearMainActivity, it) }
+                    } else if (sensorGranted) {
+                        hrSensor?.let { sensorManager.registerListener(this@WearMainActivity, it, SensorManager.SENSOR_DELAY_NORMAL) }
+                    }
+                }
                 WearDashboardScreen(
                     liveHrBpm = liveHrBpm,
                     stats = watchStats ?: healthStore.currentStats(),

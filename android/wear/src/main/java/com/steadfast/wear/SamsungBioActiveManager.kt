@@ -2,6 +2,7 @@ package com.steadfast.wear
 
 import android.app.Activity
 import android.content.Context
+import android.util.Log
 import com.samsung.android.service.health.tracking.ConnectionListener
 import com.samsung.android.service.health.tracking.HealthTracker
 import com.samsung.android.service.health.tracking.HealthTrackerException
@@ -55,6 +56,7 @@ class SamsungBioActiveManager(
     private val ibiWindow = ArrayDeque<Int>(32)
     private var lastPublishMs = 0L
     private var lastConnectionError: HealthTrackerException? = null
+    private var biaSawFractionalProgress = false
 
     private val connectionListener = object : ConnectionListener {
         override fun onConnectionSuccess() {
@@ -63,6 +65,7 @@ class SamsungBioActiveManager(
             val caps = runCatching { svc.trackingCapability.supportHealthTrackerTypes.toSet() }
                 .getOrDefault(emptySet())
             supportedTypes = caps
+            Log.d(TAG, "Connected. Supported types: $caps")
 
             val ibiOk = HealthTrackerType.HEART_RATE_CONTINUOUS in caps ||
                 HealthTrackerType.HEART_RATE in caps
@@ -100,6 +103,7 @@ class SamsungBioActiveManager(
                 HealthTrackerException.PACKAGE_NOT_INSTALLED -> "Install Health Platform"
                 else -> exception.message ?: "Connect failed"
             }
+            Log.w(TAG, "Connection failed: code=${exception.errorCode} msg=$msg")
             _uiState.value = _uiState.value.copy(
                 connected = false,
                 statusNote = msg,
@@ -176,11 +180,13 @@ class SamsungBioActiveManager(
             for (dp in list) {
                 val status = dp.getValue(ValueKey.SkinTemperatureSet.STATUS) ?: -1
                 val temp = dp.getValue(ValueKey.SkinTemperatureSet.OBJECT_TEMPERATURE)
+                Log.d(TAG, "SkinTemp packet: status=$status temp=$temp")
                 if (status == 0 && temp != null && temp in 20.0f..45.0f) {
                     healthStore.recordSkinTemperature(temp.toDouble())
                     healthStore.publishToPhone(appContext)
                     onStatsChanged()
                     stopSkinTempScan()
+                    startContinuousTrackers()
                     _uiState.value = _uiState.value.copy(
                         statusNote = "Temp: ${"%.1f".format(temp)}°C"
                     )
@@ -193,6 +199,7 @@ class SamsungBioActiveManager(
 
         override fun onError(error: HealthTracker.TrackerError) {
             stopSkinTempScan()
+            startContinuousTrackers()
             handleTrackerError("SkinTemp", error)
         }
     }
@@ -202,11 +209,13 @@ class SamsungBioActiveManager(
             for (dp in list) {
                 val status = dp.getValue(ValueKey.SpO2Set.STATUS) ?: 0
                 val spo2 = dp.getValue(ValueKey.SpO2Set.SPO2) ?: 0
+                Log.d(TAG, "SpO2 packet: status=$status spo2=$spo2")
                 if (status == 2 && spo2 in 70..100) {
                     healthStore.recordSpo2(spo2)
                     healthStore.publishToPhone(appContext)
                     onStatsChanged()
                     stopSpo2Scan()
+                    startContinuousTrackers()
                     _uiState.value = _uiState.value.copy(
                         spo2Measuring = false,
                         statusNote = "SpO2: $spo2%"
@@ -214,6 +223,7 @@ class SamsungBioActiveManager(
                     return
                 } else if (status < 0) {
                     stopSpo2Scan()
+                    startContinuousTrackers()
                     _uiState.value = _uiState.value.copy(
                         spo2Measuring = false,
                         statusNote = "SpO2 retry ($status): keep wrist still"
@@ -227,6 +237,7 @@ class SamsungBioActiveManager(
 
         override fun onError(error: HealthTracker.TrackerError) {
             stopSpo2Scan()
+            startContinuousTrackers()
             handleTrackerError("SpO2", error)
         }
     }
@@ -234,41 +245,53 @@ class SamsungBioActiveManager(
     private val biaListener = object : HealthTracker.TrackerEventListener {
         override fun onDataReceived(list: List<DataPoint>) {
             for (dp in list) {
-                val progress = (dp.getValue(ValueKey.BiaSet.PROGRESS) ?: 0f).toInt().coerceIn(0, 100)
-                val status = dp.getValue(ValueKey.BiaSet.STATUS) ?: 0
+                val rawProgress = dp.getValue(ValueKey.BiaSet.PROGRESS) ?: 0f
+                val status = dp.getValue(ValueKey.BiaSet.STATUS) ?: -99
                 val fatPct = dp.getValue(ValueKey.BiaSet.BODY_FAT_RATIO)?.toDouble()
                 val muscleKg = dp.getValue(ValueKey.BiaSet.SKELETAL_MUSCLE_MASS)?.toDouble()
                 val waterKg = dp.getValue(ValueKey.BiaSet.TOTAL_BODY_WATER)?.toDouble()
                 val bmr = dp.getValue(ValueKey.BiaSet.BASAL_METABOLIC_RATE)?.toInt()
 
-                _uiState.value = _uiState.value.copy(
-                    biaProgressPct = progress,
-                    statusNote = "BIA $progress%: touch 2 side buttons"
-                )
+                if (rawProgress > 0f && rawProgress < 1.0f) {
+                    biaSawFractionalProgress = true
+                }
+                val progressPct = when {
+                    rawProgress > 1.0f -> rawProgress.toInt().coerceIn(0, 100)
+                    rawProgress in 0.001f..1.0f && (biaSawFractionalProgress || (fatPct != null && fatPct > 0.0)) ->
+                        (rawProgress * 100f).toInt().coerceIn(0, 100)
+                    rawProgress == 1.0f -> 100
+                    else -> _uiState.value.biaProgressPct
+                }
 
-                if (status < 0) {
+                Log.d(TAG, "BIA packet: st=$status rawP=$rawProgress pct=$progressPct bf=$fatPct muscle=$muscleKg water=$waterKg bmr=$bmr")
+
+                val hasResult = fatPct != null && fatPct in 2.0..65.0
+                if (hasResult) {
+                    healthStore.recordBiaBodyComposition(fatPct, muscleKg, waterKg, bmr)
+                    healthStore.publishToPhone(appContext)
+                    onStatsChanged()
+                }
+
+                if (progressPct >= 100 || (status == 0 && hasResult)) {
                     stopBiaScan()
+                    startContinuousTrackers()
                     _uiState.value = _uiState.value.copy(
                         biaMeasuring = false,
-                        statusNote = "BIA paused ($status): hold side buttons"
+                        biaProgressPct = 100,
+                        statusNote = fatPct?.let { "BIA saved: ${"%.1f".format(it)}% BF" } ?: "BIA saved"
                     )
                     return
                 }
 
-                if (progress >= 100 || (status == 0 && fatPct != null && fatPct > 0.0)) {
-                    healthStore.recordBiaBodyComposition(fatPct, muscleKg, waterKg, bmr)
-                    healthStore.publishToPhone(appContext)
-                    onStatsChanged()
-                    if (progress >= 100) {
-                        stopBiaScan()
-                        _uiState.value = _uiState.value.copy(
-                            biaMeasuring = false,
-                            biaProgressPct = 100,
-                            statusNote = fatPct?.let { "BIA saved: ${"%.1f".format(it)}% BF" } ?: "BIA saved"
-                        )
-                        return
-                    }
+                val hint = when (status) {
+                    0 -> "BIA $progressPct%: keep 2 fingers on right buttons"
+                    1 -> "BIA $progressPct%: hold arms slightly apart"
+                    else -> "BIA $progressPct% (st=$status): touch both side metal keys lightly"
                 }
+                _uiState.value = _uiState.value.copy(
+                    biaProgressPct = progressPct,
+                    statusNote = hint
+                )
             }
         }
 
@@ -276,6 +299,7 @@ class SamsungBioActiveManager(
 
         override fun onError(error: HealthTracker.TrackerError) {
             stopBiaScan()
+            startContinuousTrackers()
             handleTrackerError("BIA", error)
         }
     }
@@ -295,6 +319,7 @@ class SamsungBioActiveManager(
     fun startContinuousTrackers() {
         val svc = service ?: return
         if (!_uiState.value.connected) return
+        if (_uiState.value.biaMeasuring || _uiState.value.spo2Measuring) return
 
         val hrType = when {
             HealthTrackerType.HEART_RATE_CONTINUOUS in supportedTypes -> HealthTrackerType.HEART_RATE_CONTINUOUS
@@ -323,6 +348,13 @@ class SamsungBioActiveManager(
         }
     }
 
+    private fun pauseContinuousTrackers() {
+        runCatching { hrIbiTracker?.unsetEventListener() }
+        runCatching { skinTempTracker?.unsetEventListener() }
+        hrIbiTracker = null
+        skinTempTracker = null
+    }
+
     fun measureSkinTempOnce() {
         val svc = service ?: return
         val type = when {
@@ -334,13 +366,15 @@ class SamsungBioActiveManager(
             _uiState.value = _uiState.value.copy(statusNote = "SkinTemp on-demand unsupported")
             return
         }
-        stopSkinTempScan()
+        stopAllOnDemandScans()
+        pauseContinuousTrackers()
         runCatching {
             skinTempDemandTracker = svc.getHealthTracker(type).also {
                 it.setEventListener(skinTempOnDemandListener)
             }
             _uiState.value = _uiState.value.copy(statusNote = "Reading skin temp...")
         }.onFailure { err ->
+            startContinuousTrackers()
             _uiState.value = _uiState.value.copy(statusNote = "Temp err: ${err.javaClass.simpleName}")
         }
     }
@@ -348,6 +382,7 @@ class SamsungBioActiveManager(
     fun measureSpo2Once() {
         if (_uiState.value.spo2Measuring) {
             stopSpo2Scan()
+            startContinuousTrackers()
             _uiState.value = _uiState.value.copy(spo2Measuring = false, statusNote = "SpO2 cancelled")
             return
         }
@@ -361,7 +396,8 @@ class SamsungBioActiveManager(
             _uiState.value = _uiState.value.copy(statusNote = "SpO2 not supported")
             return
         }
-        stopSpo2Scan()
+        stopAllOnDemandScans()
+        pauseContinuousTrackers()
         runCatching {
             spo2Tracker = svc.getHealthTracker(type).also {
                 it.setEventListener(spo2Listener)
@@ -371,6 +407,7 @@ class SamsungBioActiveManager(
                 statusNote = "SpO2 measuring (~30s, hold still)"
             )
         }.onFailure { err ->
+            startContinuousTrackers()
             _uiState.value = _uiState.value.copy(
                 spo2Measuring = false,
                 statusNote = "SpO2 err: ${err.javaClass.simpleName}"
@@ -381,6 +418,7 @@ class SamsungBioActiveManager(
     fun measureBiaOnce() {
         if (_uiState.value.biaMeasuring) {
             stopBiaScan()
+            startContinuousTrackers()
             _uiState.value = _uiState.value.copy(biaMeasuring = false, statusNote = "BIA cancelled")
             return
         }
@@ -394,7 +432,10 @@ class SamsungBioActiveManager(
             _uiState.value = _uiState.value.copy(statusNote = "BIA not supported")
             return
         }
-        stopBiaScan()
+        stopAllOnDemandScans()
+        pauseContinuousTrackers()
+        biaSawFractionalProgress = false
+
         val p = healthStore.loadUserProfile()
         val profile = TrackerUserProfile.Builder()
             .setHeight(p.heightCm)
@@ -410,9 +451,10 @@ class SamsungBioActiveManager(
             _uiState.value = _uiState.value.copy(
                 biaMeasuring = true,
                 biaProgressPct = 0,
-                statusNote = "BIA started: rest 2 fingers on buttons"
+                statusNote = "BIA started: touch 2 right side keys (do not press)"
             )
         }.onFailure { err ->
+            startContinuousTrackers()
             _uiState.value = _uiState.value.copy(
                 biaMeasuring = false,
                 statusNote = "BIA err: ${err.javaClass.simpleName}"
@@ -428,14 +470,16 @@ class SamsungBioActiveManager(
     }
 
     fun disconnect() {
-        runCatching { hrIbiTracker?.unsetEventListener() }
-        runCatching { skinTempTracker?.unsetEventListener() }
+        stopAllOnDemandScans()
+        pauseContinuousTrackers()
+        runCatching { service?.disconnectService() }
+    }
+
+    private fun stopAllOnDemandScans() {
         stopSkinTempScan()
         stopSpo2Scan()
         stopBiaScan()
-        hrIbiTracker = null
-        skinTempTracker = null
-        runCatching { service?.disconnectService() }
+        _uiState.value = _uiState.value.copy(spo2Measuring = false, biaMeasuring = false)
     }
 
     private fun stopSkinTempScan() {
@@ -463,6 +507,7 @@ class SamsungBioActiveManager(
     }
 
     private fun handleTrackerError(source: String, error: HealthTracker.TrackerError) {
+        Log.e(TAG, "TrackerError ($source): $error")
         val note = when (error) {
             HealthTracker.TrackerError.PERMISSION_ERROR -> "$source: grant BioActive permission"
             HealthTracker.TrackerError.SDK_POLICY_ERROR -> "$source: enable Health Platform Dev mode"
@@ -473,5 +518,9 @@ class SamsungBioActiveManager(
             statusNote = note,
             lastError = note
         )
+    }
+
+    companion object {
+        private const val TAG = "SteadfastBioActive"
     }
 }
