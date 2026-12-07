@@ -1058,22 +1058,75 @@ fun LogsTab(
     state: SteadfastUiState,
     onRefreshLogs: () -> Unit,
     onRunWatchDiagnostics: () -> Unit,
+    onPullWatchLogs: () -> Unit,
+    onClearWatchLogs: () -> Unit,
+    onCopyWatchLogs: () -> Unit,
     onCopyLogs: () -> Unit,
     onShareLogs: () -> Unit,
     onClearLogs: () -> Unit
 ) {
+    var showWatchLogs by remember { mutableStateOf(true) }
+    val activeLines = if (showWatchLogs) state.watchLogLines else state.logLines
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF15171C)),
+                border = BorderStroke(1.dp, Color(0xFF262A34)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Bug & Sync Logger", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Watch 7 Logs (BioActive / BIA)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                     Text(
-                        "Captures Health Connect step sources, HR sync timing, Wear OS watch connections, VPN rules, and crash stack traces.",
-                        style = MaterialTheme.typography.bodySmall
+                        "Tap Clear Watch before testing BIA on your watch, then Pull Watch Logs and Copy Watch to paste here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF9CA3AF)
                     )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                showWatchLogs = true
+                                onPullWatchLogs()
+                            },
+                            enabled = !state.isPullingWatchLogs,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (state.isPullingWatchLogs) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.Black
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Pulling...")
+                            } else {
+                                Text("Pull Watch Logs")
+                            }
+                        }
+                        OutlinedButton(onClick = onCopyWatchLogs) {
+                            Text("Copy Watch")
+                        }
+                        TextButton(onClick = onClearWatchLogs) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF15171C)),
+                border = BorderStroke(1.dp, Color(0xFF262A34)),
+                shape = RoundedCornerShape(16.dp)
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Phone Logger & Diagnostics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onRunWatchDiagnostics, modifier = Modifier.weight(1f)) {
                             Text("Test Watch Link")
@@ -1084,7 +1137,7 @@ fun LogsTab(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onCopyLogs, modifier = Modifier.weight(1f)) {
-                            Text("Copy")
+                            Text("Copy All")
                         }
                         OutlinedButton(onClick = onShareLogs, modifier = Modifier.weight(1f)) {
                             Text("Share")
@@ -1097,12 +1150,34 @@ fun LogsTab(
             }
         }
 
-        if (state.logLines.isEmpty()) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = showWatchLogs,
+                    onClick = { showWatchLogs = true },
+                    label = { Text("Watch 7 (${state.watchLogLines.size})") }
+                )
+                FilterChip(
+                    selected = !showWatchLogs,
+                    onClick = { showWatchLogs = false },
+                    label = { Text("Phone (${state.logLines.size})") }
+                )
+            }
+        }
+
+        if (activeLines.isEmpty()) {
             item {
-                Text("No logs recorded yet. Tap Refresh Health & Watch or Test Watch Link.")
+                Text(
+                    if (showWatchLogs) {
+                        "No Watch 7 logs pulled yet. Tap Pull Watch Logs above."
+                    } else {
+                        "No phone logs recorded yet. Tap Test Watch Link."
+                    },
+                    color = Color(0xFF9CA3AF)
+                )
             }
         } else {
-            items(state.logLines) { line ->
+            items(activeLines) { line ->
                 val textColor = when {
                     "[E/" in line -> MaterialTheme.colorScheme.error
                     "[W/" in line -> Color(0xFFFBBF24)

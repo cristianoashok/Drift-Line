@@ -58,6 +58,7 @@ class SamsungBioActiveManager(
     private var lastPublishMs = 0L
     private var lastConnectionError: HealthTrackerException? = null
     private var biaSawFractionalProgress = false
+    private var lastBiaLogKey: Pair<Int, Int>? = null
 
     private val connectionListener = object : ConnectionListener {
         override fun onConnectionSuccess() {
@@ -66,7 +67,7 @@ class SamsungBioActiveManager(
             val caps = runCatching { svc.trackingCapability.supportHealthTrackerTypes.toSet() }
                 .getOrDefault(emptySet())
             supportedTypes = caps
-            Log.d(TAG, "Connected. Supported types: $caps")
+            WatchLogger.i("BIO", "Connected SDK 1.4.1. Types=${caps.joinToString { it.name }}")
 
             val ibiOk = HealthTrackerType.HEART_RATE_CONTINUOUS in caps ||
                 HealthTrackerType.HEART_RATE in caps
@@ -105,6 +106,8 @@ class SamsungBioActiveManager(
                 else -> exception.message ?: "Connect failed"
             }
             Log.w(TAG, "Connection failed: code=${exception.errorCode} msg=$msg")
+            WatchLogger.e("BIO", "Connection failed code=${exception.errorCode}: $msg", exception)
+            WatchLogger.pushToPhone(appContext)
             _uiState.value = _uiState.value.copy(
                 connected = false,
                 statusNote = msg,
@@ -268,6 +271,11 @@ class SamsungBioActiveManager(
                 Log.d(TAG, "BIA packet: st=$status rawP=$rawProgress pct=$progressPct bf=$fatPct muscle=$muscleKg water=$waterKg bmr=$bmr")
 
                 val hasResult = fatPct != null && fatPct in 2.0..65.0
+                val logKey = status to progressPct
+                if (lastBiaLogKey != logKey || hasResult) {
+                    lastBiaLogKey = logKey
+                    WatchLogger.i("BIA_PKT", "st=$status rawP=$rawProgress pct=$progressPct bf=$fatPct m=$muscleKg w=$waterKg bmr=$bmr")
+                }
                 if (hasResult) {
                     healthStore.recordBiaBodyComposition(fatPct, muscleKg, waterKg, bmr)
                     healthStore.publishToPhone(appContext)
@@ -277,6 +285,7 @@ class SamsungBioActiveManager(
                 if (progressPct >= 100 || (status == 0 && hasResult)) {
                     stopBiaScan()
                     startContinuousTrackers()
+                    WatchLogger.pushToPhone(appContext)
                     _uiState.value = _uiState.value.copy(
                         biaMeasuring = false,
                         biaProgressPct = 100,
@@ -443,14 +452,17 @@ class SamsungBioActiveManager(
             else -> null
         }
         if (type == null) {
+            WatchLogger.w("BIA", "BIA type unsupported. caps=$supportedTypes connected=${_uiState.value.connected}")
             _uiState.value = _uiState.value.copy(statusNote = "BIA not supported")
             return
         }
         stopAllOnDemandScans()
         pauseContinuousTrackers()
         biaSawFractionalProgress = false
+        lastBiaLogKey = null
 
         val p = healthStore.loadUserProfile()
+        WatchLogger.i("BIA", "Starting $type h=${p.heightCm} w=${p.weightKg} age=${p.ageYears} male=${p.isMale}")
         val profile = TrackerUserProfile.Builder()
             .setHeight(p.heightCm)
             .setWeight(p.weightKg)
@@ -462,12 +474,15 @@ class SamsungBioActiveManager(
             biaTracker = svc.getHealthTracker(type, profile).also {
                 it.setEventListener(biaListener)
             }
+            WatchLogger.i("BIA", "Listener registered cleanly")
             _uiState.value = _uiState.value.copy(
                 biaMeasuring = true,
                 biaProgressPct = 0,
                 statusNote = "BIA started: touch 2 right side keys (do not press)"
             )
         }.onFailure { err ->
+            WatchLogger.e("BIA", "getHealthTracker/setEventListener failed", err)
+            WatchLogger.pushToPhone(appContext)
             startContinuousTrackers()
             _uiState.value = _uiState.value.copy(
                 biaMeasuring = false,
@@ -526,6 +541,8 @@ class SamsungBioActiveManager(
 
     private fun handleTrackerError(source: String, error: HealthTracker.TrackerError) {
         Log.e(TAG, "TrackerError ($source): $error")
+        WatchLogger.e("BIO_ERR", "$source TrackerError=$error")
+        WatchLogger.pushToPhone(appContext)
         val note = when (error) {
             HealthTracker.TrackerError.PERMISSION_ERROR -> "$source: grant BioActive permission"
             HealthTracker.TrackerError.SDK_POLICY_ERROR -> "$source: enable Health Platform Dev mode"

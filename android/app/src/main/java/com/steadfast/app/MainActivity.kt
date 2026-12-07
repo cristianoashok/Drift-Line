@@ -219,6 +219,13 @@ class MainActivity : ComponentActivity() {
                                 state = state,
                                 onRefreshLogs = viewModel::refreshLogs,
                                 onRunWatchDiagnostics = viewModel::runWatchDiagnostics,
+                                onPullWatchLogs = viewModel::pullWatchLogs,
+                                onClearWatchLogs = viewModel::clearWatchLogs,
+                                onCopyWatchLogs = {
+                                    val cm = getSystemService(ClipboardManager::class.java)
+                                    cm.setPrimaryClip(ClipData.newPlainText("Steadfast Watch Logs", viewModel.getWatchLogsText()))
+                                    Toast.makeText(this@MainActivity, "Watch logs copied", Toast.LENGTH_SHORT).show()
+                                },
                                 onCopyLogs = {
                                     val cm = getSystemService(ClipboardManager::class.java)
                                     cm.setPrimaryClip(ClipData.newPlainText("Steadfast Logs", viewModel.getFullLogsText()))

@@ -141,6 +141,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WatchLogger.init(this)
         healthStore = WatchHealthStore(this)
         workoutManager = WatchWorkoutManager(this)
         workoutManager.ensureCallback()
@@ -148,6 +149,10 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
             runOnUiThread { watchStats = healthStore.currentStats() }
         }
         watchStats = healthStore.currentStats()
+        WatchLogger.i(
+            "WEAR_BOOT",
+            "Watch UI started; body=${hasBodySensors()} act=${hasActivityRecognition()} bg=${hasBgSensorPermission()} bio=${hasBioActivePermissions()}"
+        )
 
         sensorManager = getSystemService(SensorManager::class.java)
         hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
@@ -286,6 +291,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     onSyncNow = {
                         watchStats = healthStore.currentStats()
                         healthStore.publishToPhone(this@WearMainActivity)
+                        WatchLogger.pushToPhone(this@WearMainActivity)
                         if (liveHrBpm > 25.0) {
                             sendSignalNow(liveHrBpm, isMoving)
                         } else {

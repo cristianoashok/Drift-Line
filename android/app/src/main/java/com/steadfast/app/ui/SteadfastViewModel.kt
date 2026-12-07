@@ -76,6 +76,8 @@ data class SteadfastUiState(
     val biaAgeYears: Int = 30,
     val biaIsMale: Boolean = true,
     val logLines: List<String> = emptyList(),
+    val watchLogLines: List<String> = emptyList(),
+    val isPullingWatchLogs: Boolean = false,
     val isRefreshingHealth: Boolean = false
 )
 
@@ -149,7 +151,8 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun refreshLogs() {
         val lines = SteadfastLogger.readLines(getApplication())
-        _uiState.update { it.copy(logLines = lines) }
+        val wLines = prefs.watchLogsText.lines().filter { it.isNotBlank() }.asReversed()
+        _uiState.update { it.copy(logLines = lines, watchLogLines = wLines) }
     }
 
     fun clearLogs() {
@@ -158,7 +161,54 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
         refreshLogs()
     }
 
-    fun getFullLogsText(): String = SteadfastLogger.readFullText(getApplication())
+    fun getFullLogsText(): String {
+        val phone = SteadfastLogger.readFullText(getApplication())
+        val watch = prefs.watchLogsText
+        return if (watch.isBlank()) phone else "$phone\n\n=== WATCH 7 LOGS ===\n$watch"
+    }
+
+    fun getWatchLogsText(): String =
+        prefs.watchLogsText.ifBlank { "No Watch 7 logs pulled yet." }
+
+    fun pullWatchLogs() {
+        val app = getApplication<Application>()
+        _uiState.update { it.copy(isPullingWatchLogs = true) }
+        SteadfastLogger.i("WEAR_LOG", "Requesting Watch 7 logs...")
+        runCatching {
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    for (node in nodes) {
+                        Wearable.getMessageClient(app)
+                            .sendMessage(node.id, WearSyncContract.PATH_WATCH_LOGS_REQUEST, ByteArray(0))
+                    }
+                    if (nodes.isEmpty()) {
+                        SteadfastLogger.w("WEAR_LOG", "No connected watch node; reading cached DataClient items")
+                    }
+                }
+        }
+        viewModelScope.launch {
+            delay(1_200L)
+            pullLatestWatchDataItem()
+            _uiState.update { it.copy(isPullingWatchLogs = false) }
+        }
+    }
+
+    fun clearWatchLogs() {
+        val app = getApplication<Application>()
+        prefs.watchLogsTs = System.currentTimeMillis()
+        prefs.watchLogsText = ""
+        refreshLogs()
+        SteadfastLogger.i("WEAR_LOG", "Clearing Watch 7 logs...")
+        runCatching {
+            Wearable.getNodeClient(app).connectedNodes
+                .addOnSuccessListener { nodes ->
+                    for (node in nodes) {
+                        Wearable.getMessageClient(app)
+                            .sendMessage(node.id, WearSyncContract.PATH_WATCH_LOGS_CLEAR, ByteArray(0))
+                    }
+                }
+        }
+    }
 
     fun runWatchDiagnostics() {
         val app = getApplication<Application>()
@@ -306,6 +356,15 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                     )
                                 )
                                 if (rowId > 0L) imported = true
+                            } else if (item.uri.path == WearSyncContract.PATH_WATCH_LOGS) {
+                                val map = DataMapItem.fromDataItem(item).dataMap
+                                val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, 0L)
+                                val text = map.getString(WearSyncContract.KEY_WATCH_LOGS_TEXT, "")
+                                if (ts >= prefs.watchLogsTs) {
+                                    prefs.watchLogsTs = ts
+                                    prefs.watchLogsText = text
+                                    imported = true
+                                }
                             }
                         }
                         SteadfastLogger.i("WEAR_PULL", "DataClient items=$totalItems, importedNew=$imported")

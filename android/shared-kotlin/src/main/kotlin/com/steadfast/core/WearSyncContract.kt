@@ -12,6 +12,9 @@ object WearSyncContract {
     const val PATH_REQUEST_SYNC = "/steadfast/request_sync"
     const val PATH_PING_ACK = "/steadfast/ping_ack"
     const val PATH_USER_PROFILE = "/steadfast/user_profile"
+    const val PATH_WATCH_LOGS_REQUEST = "/steadfast/watch_logs_request"
+    const val PATH_WATCH_LOGS_CLEAR = "/steadfast/watch_logs_clear"
+    const val PATH_WATCH_LOGS = "/steadfast/watch_logs"
 
     const val KEY_TIMESTAMP_MS = "ts"
     const val KEY_HEART_RATE = "hr"
@@ -49,6 +52,7 @@ object WearSyncContract {
     const val KEY_PROFILE_WEIGHT_KG = "profile_weight_kg"
     const val KEY_PROFILE_AGE = "profile_age"
     const val KEY_PROFILE_IS_MALE = "profile_is_male"
+    const val KEY_WATCH_LOGS_TEXT = "watch_logs_text"
 
     const val KEY_WORKOUT_TYPE = "workout_type"
     const val KEY_WORKOUT_START_MS = "workout_start_ms"

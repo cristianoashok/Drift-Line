@@ -226,6 +226,14 @@ class SteadfastPrefs(context: Context) {
         get() = prefs.getInt(KEY_BIA_AGE_YEARS, 30)
         set(value) = prefs.edit().putInt(KEY_BIA_AGE_YEARS, value.coerceIn(13, 100)).apply()
 
+    var watchLogsText: String
+        get() = prefs.getString(KEY_WATCH_LOGS_TEXT, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_WATCH_LOGS_TEXT, value).apply()
+
+    var watchLogsTs: Long
+        get() = prefs.getLong(KEY_WATCH_LOGS_TS, 0L)
+        set(value) = prefs.edit().putLong(KEY_WATCH_LOGS_TS, value).apply()
+
     var biaIsMale: Boolean
         get() = prefs.getBoolean(KEY_BIA_IS_MALE, true)
         set(value) = prefs.edit().putBoolean(KEY_BIA_IS_MALE, value).apply()
@@ -301,5 +309,7 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_BIA_IS_MALE = "bia_is_male"
         private const val KEY_DAY1_SEED_DATE = "day1_seed_date"
         private const val KEY_DAY1_SEED_STEPS = "day1_seed_steps"
+        private const val KEY_WATCH_LOGS_TEXT = "watch_logs_text"
+        private const val KEY_WATCH_LOGS_TS = "watch_logs_ts"
     }
 }

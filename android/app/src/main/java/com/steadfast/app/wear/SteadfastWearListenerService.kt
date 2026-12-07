@@ -166,6 +166,17 @@ class SteadfastWearListenerService : WearableListenerService() {
                     )
                     updated = true
                 }
+
+                WearSyncContract.PATH_WATCH_LOGS -> {
+                    val ts = map.getLong(WearSyncContract.KEY_TIMESTAMP_MS, System.currentTimeMillis())
+                    val text = map.getString(WearSyncContract.KEY_WATCH_LOGS_TEXT, "")
+                    if (ts >= prefs.watchLogsTs) {
+                        prefs.watchLogsTs = ts
+                        prefs.watchLogsText = text
+                        SteadfastLogger.i("WEAR_RX", "Received WATCH_LOGS (${text.length} chars)")
+                        updated = true
+                    }
+                }
             }
         }
 

@@ -15,11 +15,24 @@ import com.steadfast.core.WearSyncContract
 class WatchPingListenerService : WearableListenerService() {
 
     override fun onMessageReceived(messageEvent: MessageEvent) {
-        if (messageEvent.path != WearSyncContract.PATH_REQUEST_SYNC) return
-        val intent = Intent(this, WatchHrSampleService::class.java).apply {
-            putExtra(WatchHrSampleService.EXTRA_NODE_ID, messageEvent.sourceNodeId)
+        WatchLogger.init(this)
+        when (messageEvent.path) {
+            WearSyncContract.PATH_REQUEST_SYNC -> {
+                val intent = Intent(this, WatchHrSampleService::class.java).apply {
+                    putExtra(WatchHrSampleService.EXTRA_NODE_ID, messageEvent.sourceNodeId)
+                }
+                startForegroundService(intent)
+            }
+            WearSyncContract.PATH_WATCH_LOGS_REQUEST -> {
+                WatchLogger.i("LOGS", "Phone requested watch logs")
+                WatchLogger.pushToPhone(this)
+            }
+            WearSyncContract.PATH_WATCH_LOGS_CLEAR -> {
+                WatchLogger.clear(this)
+                WatchLogger.i("LOGS", "Watch logs cleared by phone")
+                WatchLogger.pushToPhone(this)
+            }
         }
-        startForegroundService(intent)
     }
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
