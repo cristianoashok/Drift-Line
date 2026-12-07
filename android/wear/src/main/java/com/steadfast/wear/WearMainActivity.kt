@@ -61,10 +61,11 @@ import kotlin.math.sqrt
 /**
  * Galaxy Watch 7 (Wear OS) full Health & Urge Shield app:
  * - Heart Rate (live, avg, resting, min-max, HR zones)
- * - Steps, Floors, Calories, Distance, Active Minutes
- * - Overnight Sleep detection
- * - Live Workouts via ExerciseClient (Walk, Run, Cycling, Strength)
- * - Craving SOS / Sugar Urge 90s breathing timer & Phone sync
+ * - IMU Fusion (Accelerometer + Gyroscope) for movement state & strength rep counting
+ * - Barometer (TYPE_PRESSURE) verified stair climb + Passive FLOORS_DAILY
+ * - Ambient Light (TYPE_LIGHT) daylight vs late-night circadian exposure
+ * - Live Workouts via ExerciseClient (Walk, Run, Cycling, Strength) with optional GPS (L1+L5)
+ * - Overnight Sleep detection & Craving SOS / Sugar Urge 90s breathing timer
  */
 class WearMainActivity : ComponentActivity(), SensorEventListener {
 
@@ -73,11 +74,17 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var workoutManager: WatchWorkoutManager
     private var hrSensor: Sensor? = null
     private var accelSensor: Sensor? = null
+    private var gyroSensor: Sensor? = null
     private var stepCounterSensor: Sensor? = null
+    private var lightSensor: Sensor? = null
+    private var pressureSensor: Sensor? = null
 
     private var liveHrBpm by mutableDoubleStateOf(0.0)
     private var watchStats by mutableStateOf<WatchDailyStats?>(null)
     private var isMoving by mutableStateOf(false)
+    private var lastAccelDev = 0.0
+    private var lastGyroMag = 0.0
+    private var gpsEnabledForWorkouts by mutableStateOf(false)
     private var sensorGranted by mutableStateOf(false)
     private var activityGranted by mutableStateOf(false)
     private var bgSensorGranted by mutableStateOf(false)
@@ -102,6 +109,13 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         bgSensorGranted = granted
     }
 
+    private val locationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        gpsEnabledForWorkouts = granted
+        syncStatus = if (granted) "Outdoor GPS ready" else "GPS permission denied"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         healthStore = WatchHealthStore(this)
@@ -112,7 +126,10 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
         sensorManager = getSystemService(SensorManager::class.java)
         hrSensor = sensorManager.getDefaultSensor(Sensor.TYPE_HEART_RATE)
         accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         stepCounterSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
+        pressureSensor = sensorManager.getDefaultSensor(Sensor.TYPE_PRESSURE)
 
         val dataClient = Wearable.getDataClient(this)
         Wearable.getNodeClient(this).connectedNodes
@@ -144,6 +161,7 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     liveHrBpm = liveHrBpm,
                     stats = watchStats ?: healthStore.currentStats(),
                     workoutUi = workoutUi,
+                    gpsEnabled = gpsEnabledForWorkouts,
                     isMoving = isMoving,
                     sensorGranted = sensorGranted,
                     activityGranted = activityGranted,
@@ -160,8 +178,21 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                     onRequestBgSensorPermission = {
                         checkAndRequestBgSensor()
                     },
+                    onToggleGps = {
+                        if (!gpsEnabledForWorkouts) {
+                            if (hasFineLocation()) {
+                                gpsEnabledForWorkouts = true
+                            } else {
+                                locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            }
+                        } else {
+                            gpsEnabledForWorkouts = false
+                        }
+                    },
                     onStartWorkout = { type, label ->
-                        lifecycleScope.launch { workoutManager.startWorkout(type, label) }
+                        lifecycleScope.launch {
+                            workoutManager.startWorkout(type, label, gpsEnabledForWorkouts)
+                        }
                     },
                     onTogglePauseWorkout = {
                         lifecycleScope.launch { workoutManager.togglePause() }
@@ -200,6 +231,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
 
     private fun hasActivityRecognition(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasFineLocation(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     private fun hasBgSensorPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -263,6 +297,9 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
     private fun registerSensors() {
         hrSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         accelSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        lightSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        pressureSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         if (activityGranted) {
             stepCounterSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         }
@@ -291,8 +328,32 @@ class WearMainActivity : ComponentActivity(), SensorEventListener {
                 val x = event.values[0]
                 val y = event.values[1]
                 val z = event.values[2]
-                val mag = sqrt(x * x + y * y + z * z)
-                isMoving = abs(mag - 9.81f) > 1.2f
+                val mag = sqrt((x * x + y * y + z * z).toDouble())
+                lastAccelDev = abs(mag - 9.81)
+                isMoving = HealthMath.isWristActivelyMoving(lastAccelDev, lastGyroMag)
+                workoutManager.onImuSample(lastAccelDev, lastGyroMag)
+            }
+            Sensor.TYPE_GYROSCOPE -> {
+                val gx = event.values[0]
+                val gy = event.values[1]
+                val gz = event.values[2]
+                lastGyroMag = sqrt((gx * gx + gy * gy + gz * gz).toDouble())
+                isMoving = HealthMath.isWristActivelyMoving(lastAccelDev, lastGyroMag)
+                workoutManager.onImuSample(lastAccelDev, lastGyroMag)
+            }
+            Sensor.TYPE_LIGHT -> {
+                val lux = event.values.firstOrNull()?.toDouble() ?: -1.0
+                if (lux >= 0.0) {
+                    healthStore.recordLightSample(lux)
+                    watchStats = healthStore.currentStats()
+                }
+            }
+            Sensor.TYPE_PRESSURE -> {
+                val hpa = event.values.firstOrNull()?.toDouble() ?: 0.0
+                if (hpa > 0.0) {
+                    healthStore.recordBarometerSample(hpa, isMoving)
+                    watchStats = healthStore.currentStats()
+                }
             }
         }
     }
@@ -324,6 +385,7 @@ private fun WearDashboardScreen(
     liveHrBpm: Double,
     stats: WatchDailyStats,
     workoutUi: ActiveWorkoutUi,
+    gpsEnabled: Boolean,
     isMoving: Boolean,
     sensorGranted: Boolean,
     activityGranted: Boolean,
@@ -331,6 +393,7 @@ private fun WearDashboardScreen(
     syncStatus: String,
     onRequestFgPermissions: () -> Unit,
     onRequestBgSensorPermission: () -> Unit,
+    onToggleGps: () -> Unit,
     onStartWorkout: (ExerciseType, String) -> Unit,
     onTogglePauseWorkout: () -> Unit,
     onEndWorkout: () -> Unit,
@@ -403,7 +466,7 @@ private fun WearDashboardScreen(
                 }
             }
 
-            // Active Workout Banner or Workout Quick-Launch
+            // Active Workout Banner
             if (workoutUi.isActive) {
                 item {
                     TitleCard(
@@ -411,12 +474,13 @@ private fun WearDashboardScreen(
                         title = {
                             val mins = workoutUi.elapsedSec / 60
                             val secs = workoutUi.elapsedSec % 60
-                            Text("${workoutUi.title} • %02d:%02d".format(mins, secs))
+                            val gpsTag = if (workoutUi.usedGps) " GPS" else ""
+                            Text("${workoutUi.title}$gpsTag • %02d:%02d".format(mins, secs))
                         }
                     ) {
                         val hrText = if (workoutUi.hrBpm > 0.0) "${workoutUi.hrBpm.toInt()} bpm" else "..."
                         Text("HR: $hrText • ${workoutUi.calories.toInt()} kcal")
-                        Text("${workoutUi.steps} steps • ${workoutUi.distanceMeters.toInt()} m")
+                        Text("${workoutUi.steps} steps • ${workoutUi.distanceMeters.toInt()} m • ${workoutUi.reps} reps")
                     }
                 }
                 item {
@@ -439,7 +503,7 @@ private fun WearDashboardScreen(
                 }
             }
 
-            // Heart Rate + Zones Card
+            // Heart Rate + IMU Movement + Zones Card
             item {
                 TitleCard(
                     onClick = onSyncNow,
@@ -459,32 +523,35 @@ private fun WearDashboardScreen(
                 }
             }
 
-            // Steps, Floors, Calories, Distance Card
+            // Steps, Barometer Floors, Calories, Distance Card
             item {
                 TitleCard(
                     onClick = onSyncNow,
                     title = { Text("Steps • ${stats.stepsDaily}") }
                 ) {
                     val distKm = "%.2f".format(stats.distanceMetersDaily / 1000.0)
-                    Text("${stats.caloriesDaily.toInt()} kcal • $distKm km")
-                    Text("Floors: ${"%.1f".format(stats.floorsDaily)} • Active: ${stats.activeMinutes}m")
+                    val baroStr = stats.baroPressureHpa?.let { "${it.toInt()} hPa" } ?: "—"
+                    Text("${stats.caloriesDaily.toInt()} kcal • $distKm km • Active ${stats.activeMinutes}m")
+                    Text("Floors: ${"%.1f".format(stats.floorsDaily)} • Baro: $baroStr")
                     Text("State: ${stats.activityState}")
                 }
             }
 
-            // Sleep Card
+            // Circadian Light & Sleep Card
             item {
                 TitleCard(
                     onClick = onSyncNow,
-                    title = { Text("Sleep (Watch)") }
+                    title = { Text("Sleep & Light") }
                 ) {
                     val sleepMin = stats.sleepMinutesEstimated
                     val sleepStr = if (sleepMin != null) "${sleepMin / 60}h ${sleepMin % 60}m" else "Tracking overnight"
-                    Text(sleepStr)
+                    val luxStr = stats.latestLux?.let { "${it.toInt()} lx" } ?: "—"
+                    Text("Sleep: $sleepStr")
+                    Text("Sun: ${stats.daylightMinutes}m • Night light: ${stats.lateNightLightMinutes}m ($luxStr)")
                 }
             }
 
-            // Start Workout Buttons (when not in an active workout)
+            // Workout Launchers + GPS Toggle
             if (!workoutUi.isActive) {
                 item {
                     if (workoutUi.statusNote.isNotBlank()) {
@@ -494,6 +561,15 @@ private fun WearDashboardScreen(
                             style = MaterialTheme.typography.caption2,
                             modifier = Modifier.fillMaxWidth()
                         )
+                    }
+                }
+                item {
+                    Button(
+                        onClick = onToggleGps,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = if (gpsEnabled) ButtonDefaults.primaryButtonColors() else ButtonDefaults.secondaryButtonColors()
+                    ) {
+                        Text(if (gpsEnabled) "Outdoor GPS: ON" else "Outdoor GPS: OFF")
                     }
                 }
                 item {

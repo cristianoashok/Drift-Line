@@ -1,7 +1,10 @@
 package com.steadfast.wear
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.concurrent.futures.await
+import androidx.core.content.ContextCompat
 import androidx.health.services.client.ExerciseClient
 import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
@@ -26,12 +29,14 @@ data class ActiveWorkoutUi(
     val calories: Double = 0.0,
     val distanceMeters: Double = 0.0,
     val steps: Long = 0L,
+    val reps: Int = 0,
+    val usedGps: Boolean = false,
     val statusNote: String = ""
 )
 
 /**
  * Manages live workouts (Walking, Running, Cycling, Strength) directly on the Galaxy Watch 7
- * via Wear Health Services ExerciseClient and pushes completed workouts to the Phone Hub.
+ * via Wear Health Services ExerciseClient with optional GPS and IMU rep counting.
  */
 class WatchWorkoutManager(private val context: Context) {
 
@@ -43,8 +48,12 @@ class WatchWorkoutManager(private val context: Context) {
 
     private var workoutStartMs = 0L
     private var currentTitle = ""
+    private var usedGps = false
     private var hrSum = 0.0
     private var hrCount = 0
+    private var repsCount = 0
+    private var repArmed = true
+    private var lastRepMs = 0L
     private var callbackRegistered = false
 
     private val callback = object : ExerciseUpdateCallback {
@@ -83,7 +92,9 @@ class WatchWorkoutManager(private val context: Context) {
                         calories = calories,
                         distanceMeters = distance,
                         avgHrBpm = avgHr,
-                        steps = steps
+                        steps = steps,
+                        reps = repsCount,
+                        usedGps = usedGps
                     )
                     healthStore.addWorkoutActiveMinutes((elapsedSec / 60L).toInt())
                     healthStore.publishToPhone(context)
@@ -92,6 +103,8 @@ class WatchWorkoutManager(private val context: Context) {
                 workoutStartMs = 0L
                 hrSum = 0.0
                 hrCount = 0
+                repsCount = 0
+                usedGps = false
                 _uiState.value = ActiveWorkoutUi(statusNote = "Saved $currentTitle workout")
                 return
             }
@@ -105,6 +118,8 @@ class WatchWorkoutManager(private val context: Context) {
                 calories = calories,
                 distanceMeters = distance,
                 steps = steps,
+                reps = repsCount,
+                usedGps = usedGps,
                 statusNote = state.name
             )
         }
@@ -124,7 +139,27 @@ class WatchWorkoutManager(private val context: Context) {
         }
     }
 
-    suspend fun startWorkout(exerciseType: ExerciseType, label: String) {
+    /**
+     * Hysteresis peak detector on wrist Accel + Gyro magnitude to count repetitive exercises
+     * during active Strength/mixed workouts.
+     */
+    fun onImuSample(accelDevFromG: Double, gyroMag: Double) {
+        val current = _uiState.value
+        if (!current.isActive || current.isPaused) return
+
+        val intensity = maxOf(accelDevFromG, gyroMag)
+        val now = System.currentTimeMillis()
+        if (repArmed && intensity >= 2.2 && (now - lastRepMs) >= 800L) {
+            repsCount += 1
+            lastRepMs = now
+            repArmed = false
+            _uiState.value = current.copy(reps = repsCount)
+        } else if (!repArmed && intensity <= 1.2) {
+            repArmed = true
+        }
+    }
+
+    suspend fun startWorkout(exerciseType: ExerciseType, label: String, requestGps: Boolean) {
         ensureCallback()
         runCatching {
             val caps = exerciseClient.getCapabilitiesAsync().await()
@@ -137,14 +172,24 @@ class WatchWorkoutManager(private val context: Context) {
                 DataType.STEPS_TOTAL
             ).filter { it in supported }.toSet()
 
+            val hasFineLoc = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val enableGps = requestGps &&
+                hasFineLoc &&
+                exerciseType != ExerciseType.STRENGTH_TRAINING
+
             currentTitle = label
+            usedGps = enableGps
             workoutStartMs = System.currentTimeMillis()
             hrSum = 0.0
             hrCount = 0
+            repsCount = 0
+            repArmed = true
 
             val config = ExerciseConfig.builder(exerciseType)
                 .setDataTypes(requested)
-                .setIsGpsEnabled(false)
+                .setIsGpsEnabled(enableGps)
                 .setIsAutoPauseAndResumeEnabled(typeCaps.supportsAutoPauseAndResume)
                 .build()
 
@@ -152,7 +197,8 @@ class WatchWorkoutManager(private val context: Context) {
             _uiState.value = ActiveWorkoutUi(
                 isActive = true,
                 title = label,
-                statusNote = "Active"
+                usedGps = enableGps,
+                statusNote = if (enableGps) "Active (GPS)" else "Active"
             )
         }.onFailure { err ->
             _uiState.value = _uiState.value.copy(statusNote = "Start err: ${err.javaClass.simpleName}")

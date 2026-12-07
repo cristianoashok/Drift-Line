@@ -1,6 +1,7 @@
 package com.steadfast.wear
 
 import android.content.Context
+import android.hardware.SensorManager
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.steadfast.core.HealthMath
@@ -9,11 +10,14 @@ import com.steadfast.core.WatchDailyStats
 import com.steadfast.core.WatchWorkoutRecord
 import com.steadfast.core.WearSyncContract
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * Watch-local health engine on Galaxy Watch 7:
  * - Calculates today's Avg HR, Resting HR, Min/Max HR, and HR Zone minutes
- * - Tracks instant hardware steps (TYPE_STEP_COUNTER) + Wear Health Services daily stats + floors
+ * - Tracks instant hardware steps (TYPE_STEP_COUNTER) + Wear Health Services daily stats
+ * - Fuses Barometer (TYPE_PRESSURE) climb altitude with movement for verified floors
+ * - Tracks Ambient Light (TYPE_LIGHT) daytime sun vs. late-night exposure
  * - Tracks overnight sleep duration from USER_ACTIVITY_ASLEEP transitions
  * - Publishes daily stats and completed workouts to the Phone Hub over Wear Data Layer
  */
@@ -33,10 +37,13 @@ class WatchHealthStore(context: Context) {
                 putFloat(KEY_CALORIES, 0f)
                 putFloat(KEY_DISTANCE, 0f)
                 putFloat(KEY_FLOORS, 0f)
+                putFloat(KEY_CLIMB_METERS, 0f)
                 putInt(KEY_ACTIVE_MIN, 0)
                 putInt(KEY_ZONE_FAT_BURN_SEC, 0)
                 putInt(KEY_ZONE_CARDIO_SEC, 0)
                 putInt(KEY_ZONE_PEAK_SEC, 0)
+                putInt(KEY_DAYLIGHT_SEC, 0)
+                putInt(KEY_LATE_NIGHT_LIGHT_SEC, 0)
                 putInt(KEY_SLEEP_MIN, 0)
                 putFloat(KEY_HR_SUM, 0f)
                 putInt(KEY_HR_COUNT, 0)
@@ -45,6 +52,7 @@ class WatchHealthStore(context: Context) {
                 remove(KEY_MIN_HR)
                 remove(KEY_MAX_HR)
                 remove(KEY_LAST_HR_SAMPLE_MS)
+                remove(KEY_LAST_LIGHT_SAMPLE_MS)
                 if (lastBoot >= 0L) putLong(KEY_DAY_START_BOOT_STEPS, lastBoot) else remove(KEY_DAY_START_BOOT_STEPS)
                 apply()
             }
@@ -97,6 +105,55 @@ class WatchHealthStore(context: Context) {
             putLong(KEY_UPDATED_MS, now)
             apply()
         }
+    }
+
+    fun recordLightSample(lux: Double, localHour24: Int = LocalTime.now().hour) {
+        if (lux < 0.0) return
+        ensureCurrentDay()
+        val now = System.currentTimeMillis()
+        val prevMs = prefs.getLong(KEY_LAST_LIGHT_SAMPLE_MS, 0L)
+        val elapsedSec = if (prevMs in 1 until now) {
+            ((now - prevMs) / 1000L).coerceIn(1L, 60L).toInt()
+        } else 0
+
+        var daylightSec = prefs.getInt(KEY_DAYLIGHT_SEC, 0)
+        var lateNightSec = prefs.getInt(KEY_LATE_NIGHT_LIGHT_SEC, 0)
+
+        if (localHour24 in 6..18 && lux >= 500.0) {
+            daylightSec += elapsedSec
+        } else if ((localHour24 >= 22 || localHour24 < 5) && lux >= 30.0) {
+            lateNightSec += elapsedSec
+        }
+
+        prefs.edit()
+            .putFloat(KEY_LATEST_LUX, lux.toFloat())
+            .putLong(KEY_LAST_LIGHT_SAMPLE_MS, now)
+            .putInt(KEY_DAYLIGHT_SEC, daylightSec)
+            .putInt(KEY_LATE_NIGHT_LIGHT_SEC, lateNightSec)
+            .putLong(KEY_UPDATED_MS, now)
+            .apply()
+    }
+
+    fun recordBarometerSample(pressureHpa: Double, isMoving: Boolean) {
+        if (pressureHpa !in 300.0..1100.0) return
+        ensureCurrentDay()
+        val currAlt = SensorManager.getAltitude(
+            SensorManager.PRESSURE_STANDARD_ATMOSPHERE,
+            pressureHpa.toFloat()
+        ).toDouble()
+        val prevAlt = if (prefs.contains(KEY_LAST_BARO_ALT)) prefs.getFloat(KEY_LAST_BARO_ALT, 0f).toDouble() else currAlt
+        val gain = HealthMath.deltaClimbMeters(prevAlt, currAlt, isMoving)
+        val totalClimb = prefs.getFloat(KEY_CLIMB_METERS, 0f).toDouble() + gain
+        val prevFloors = prefs.getFloat(KEY_FLOORS, 0f).toDouble()
+        val bestFloors = maxOf(prevFloors, totalClimb / 3.0)
+
+        prefs.edit()
+            .putFloat(KEY_LAST_BARO_ALT, currAlt.toFloat())
+            .putFloat(KEY_BARO_PRESSURE_HPA, pressureHpa.toFloat())
+            .putFloat(KEY_CLIMB_METERS, totalClimb.toFloat())
+            .putFloat(KEY_FLOORS, bestFloors.toFloat())
+            .putLong(KEY_UPDATED_MS, System.currentTimeMillis())
+            .apply()
     }
 
     fun addWorkoutActiveMinutes(extraMinutes: Int) {
@@ -189,6 +246,8 @@ class WatchHealthStore(context: Context) {
         val restHr = if (restCount > 0) (prefs.getFloat(KEY_REST_HR_SUM, 0f) / restCount).toDouble() else null
         val minHr = if (prefs.contains(KEY_MIN_HR)) prefs.getFloat(KEY_MIN_HR, 0f).toDouble() else null
         val maxHr = if (prefs.contains(KEY_MAX_HR)) prefs.getFloat(KEY_MAX_HR, 0f).toDouble() else null
+        val latestLux = if (prefs.contains(KEY_LATEST_LUX)) prefs.getFloat(KEY_LATEST_LUX, 0f).toDouble() else null
+        val baroHpa = if (prefs.contains(KEY_BARO_PRESSURE_HPA)) prefs.getFloat(KEY_BARO_PRESSURE_HPA, 0f).toDouble() else null
 
         return WatchDailyStats(
             dateIso = today,
@@ -206,7 +265,11 @@ class WatchHealthStore(context: Context) {
             activeMinutes = prefs.getInt(KEY_ACTIVE_MIN, 0),
             zoneFatBurnMin = prefs.getInt(KEY_ZONE_FAT_BURN_SEC, 0) / 60,
             zoneCardioMin = prefs.getInt(KEY_ZONE_CARDIO_SEC, 0) / 60,
-            zonePeakMin = prefs.getInt(KEY_ZONE_PEAK_SEC, 0) / 60
+            zonePeakMin = prefs.getInt(KEY_ZONE_PEAK_SEC, 0) / 60,
+            daylightMinutes = prefs.getInt(KEY_DAYLIGHT_SEC, 0) / 60,
+            lateNightLightMinutes = prefs.getInt(KEY_LATE_NIGHT_LIGHT_SEC, 0) / 60,
+            latestLux = latestLux,
+            baroPressureHpa = baroHpa
         )
     }
 
@@ -223,6 +286,10 @@ class WatchHealthStore(context: Context) {
             dataMap.putInt(WearSyncContract.KEY_ZONE_FAT_BURN_MIN, stats.zoneFatBurnMin)
             dataMap.putInt(WearSyncContract.KEY_ZONE_CARDIO_MIN, stats.zoneCardioMin)
             dataMap.putInt(WearSyncContract.KEY_ZONE_PEAK_MIN, stats.zonePeakMin)
+            dataMap.putInt(WearSyncContract.KEY_DAYLIGHT_MIN, stats.daylightMinutes)
+            dataMap.putInt(WearSyncContract.KEY_LATE_NIGHT_LIGHT_MIN, stats.lateNightLightMinutes)
+            stats.latestLux?.let { dataMap.putDouble(WearSyncContract.KEY_LATEST_LUX, it) }
+            stats.baroPressureHpa?.let { dataMap.putDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA, it) }
             dataMap.putInt(WearSyncContract.KEY_SLEEP_MINUTES_WATCH, stats.sleepMinutesEstimated ?: -1)
             dataMap.putString(WearSyncContract.KEY_USER_ACTIVITY_STATE, stats.activityState)
             stats.avgHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_AVG_HR_BPM, it) }
@@ -244,6 +311,8 @@ class WatchHealthStore(context: Context) {
             dataMap.putDouble(WearSyncContract.KEY_WORKOUT_DISTANCE, workout.distanceMeters)
             workout.avgHrBpm?.let { dataMap.putDouble(WearSyncContract.KEY_WORKOUT_AVG_HR, it) }
             dataMap.putLong(WearSyncContract.KEY_WORKOUT_STEPS, workout.steps)
+            dataMap.putInt(WearSyncContract.KEY_WORKOUT_REPS, workout.reps)
+            dataMap.putBoolean(WearSyncContract.KEY_WORKOUT_GPS, workout.usedGps)
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context.applicationContext).putDataItem(req)
     }
@@ -257,11 +326,18 @@ class WatchHealthStore(context: Context) {
         private const val KEY_CALORIES = "calories_daily"
         private const val KEY_DISTANCE = "distance_daily"
         private const val KEY_FLOORS = "floors_daily"
+        private const val KEY_CLIMB_METERS = "climb_meters"
+        private const val KEY_LAST_BARO_ALT = "last_baro_alt"
+        private const val KEY_BARO_PRESSURE_HPA = "baro_pressure_hpa"
         private const val KEY_ACTIVE_MIN = "active_minutes"
         private const val KEY_ZONE_FAT_BURN_SEC = "zone_fat_burn_sec"
         private const val KEY_ZONE_CARDIO_SEC = "zone_cardio_sec"
         private const val KEY_ZONE_PEAK_SEC = "zone_peak_sec"
         private const val KEY_LAST_HR_SAMPLE_MS = "last_hr_sample_ms"
+        private const val KEY_DAYLIGHT_SEC = "daylight_sec"
+        private const val KEY_LATE_NIGHT_LIGHT_SEC = "late_night_light_sec"
+        private const val KEY_LATEST_LUX = "latest_lux"
+        private const val KEY_LAST_LIGHT_SAMPLE_MS = "last_light_sample_ms"
         private const val KEY_SLEEP_MIN = "sleep_min"
         private const val KEY_SLEEP_START_MS = "sleep_start_ms"
         private const val KEY_ACTIVITY_STATE = "activity_state"

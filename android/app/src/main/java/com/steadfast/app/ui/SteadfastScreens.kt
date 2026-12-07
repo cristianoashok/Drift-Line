@@ -238,7 +238,15 @@ fun DashboardTab(
                         )
                         val distKm = "%.2f".format(wStats.distanceMetersDaily / 1000.0)
                         val floorsStr = "%.1f".format(wStats.floorsDaily)
-                        Text("Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • $floorsStr floors • ${wStats.activeMinutes}m active")
+                        val baroVal = wStats.baroPressureHpa
+                        val baroStr = if (baroVal != null) " • ${"%.1f".format(baroVal)} hPa" else ""
+                        Text("Activity: ${wStats.caloriesDaily.toInt()} kcal • $distKm km • $floorsStr floors • ${wStats.activeMinutes}m active$baroStr")
+                        val luxVal = wStats.latestLux
+                        val luxStr = if (luxVal != null) " (${luxVal.toInt()} lx now)" else ""
+                        Text(
+                            "Circadian Light: ${wStats.daylightMinutes}m sun • ${wStats.lateNightLightMinutes}m night light$luxStr",
+                            style = MaterialTheme.typography.bodySmall
+                        )
                         Text("Watch State: ${wStats.activityState}")
                         val watchAvgHr = wStats.avgHrBpm
                         val watchRestHr = wStats.restingHrBpm
@@ -272,8 +280,10 @@ fun DashboardTab(
                         state.workouts7d.take(3).forEach { w ->
                             val mins = (w.durationSec / 60L).coerceAtLeast(1L)
                             val hrText = w.avgHrBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
+                            val repsText = if (w.reps > 0) " • ${w.reps} reps" else ""
+                            val gpsText = if (w.usedGps) " • GPS" else ""
                             Text(
-                                "• ${w.workoutType} (${mins}m • ${w.calories.toInt()} kcal$hrText)",
+                                "• ${w.workoutType} (${mins}m • ${w.calories.toInt()} kcal$hrText$repsText$gpsText)",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -531,7 +541,9 @@ fun CravingsAndMealsTab(
                     Column(Modifier.padding(12.dp)) {
                         val mins = (w.durationSec / 60L).coerceAtLeast(1L)
                         val hrStr = w.avgHrBpm?.let { " • avg ${it.toInt()} bpm" } ?: ""
-                        Text("${w.workoutType} • ${mins}m • ${w.calories.toInt()} kcal$hrStr", fontWeight = FontWeight.SemiBold)
+                        val repsStr = if (w.reps > 0) " • ${w.reps} reps" else ""
+                        val gpsStr = if (w.usedGps) " • GPS" else ""
+                        Text("${w.workoutType} • ${mins}m • ${w.calories.toInt()} kcal$hrStr$repsStr$gpsStr", fontWeight = FontWeight.SemiBold)
                         Text(
                             "${shortTimeFmt.format(Instant.ofEpochMilli(w.startMs))} • ${w.steps} steps • ${"%.2f".format(w.distanceMeters / 1000.0)} km",
                             style = MaterialTheme.typography.bodySmall

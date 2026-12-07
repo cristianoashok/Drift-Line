@@ -56,6 +56,10 @@ class SteadfastDbHelper(context: Context) :
         if (oldVersion < 2) {
             createHealthTables(db)
         }
+        if (oldVersion < 3) {
+            runCatching { db.execSQL("ALTER TABLE workouts ADD COLUMN reps INTEGER NOT NULL DEFAULT 0") }
+            runCatching { db.execSQL("ALTER TABLE workouts ADD COLUMN used_gps INTEGER NOT NULL DEFAULT 0") }
+        }
     }
 
     private fun createHealthTables(db: SQLiteDatabase) {
@@ -70,7 +74,9 @@ class SteadfastDbHelper(context: Context) :
                 calories REAL NOT NULL,
                 distance_meters REAL NOT NULL,
                 avg_hr_bpm REAL,
-                steps INTEGER NOT NULL
+                steps INTEGER NOT NULL,
+                reps INTEGER NOT NULL DEFAULT 0,
+                used_gps INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -206,6 +212,8 @@ class SteadfastDbHelper(context: Context) :
             val avgHr = workout.avgHrBpm
             if (avgHr != null) put("avg_hr_bpm", avgHr) else putNull("avg_hr_bpm")
             put("steps", workout.steps)
+            put("reps", workout.reps)
+            put("used_gps", if (workout.usedGps) 1 else 0)
         }
         return writableDatabase.insertWithOnConflict("workouts", null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
@@ -213,7 +221,7 @@ class SteadfastDbHelper(context: Context) :
     fun getRecentWorkouts(sinceMs: Long, limit: Int = 30): List<WatchWorkoutRecord> {
         val result = mutableListOf<WatchWorkoutRecord>()
         readableDatabase.rawQuery(
-            "SELECT id, workout_type, start_ms, end_ms, duration_sec, calories, distance_meters, avg_hr_bpm, steps FROM workouts WHERE start_ms >= ? ORDER BY start_ms DESC LIMIT ?",
+            "SELECT id, workout_type, start_ms, end_ms, duration_sec, calories, distance_meters, avg_hr_bpm, steps, reps, used_gps FROM workouts WHERE start_ms >= ? ORDER BY start_ms DESC LIMIT ?",
             arrayOf(sinceMs.toString(), limit.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -226,7 +234,9 @@ class SteadfastDbHelper(context: Context) :
                     calories = cursor.getDouble(5),
                     distanceMeters = cursor.getDouble(6),
                     avgHrBpm = if (cursor.isNull(7)) null else cursor.getDouble(7),
-                    steps = cursor.getLong(8)
+                    steps = cursor.getLong(8),
+                    reps = cursor.getInt(9),
+                    usedGps = cursor.getInt(10) != 0
                 )
             }
         }
@@ -282,6 +292,6 @@ class SteadfastDbHelper(context: Context) :
 
     companion object {
         private const val DB_NAME = "steadfast.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
     }
 }

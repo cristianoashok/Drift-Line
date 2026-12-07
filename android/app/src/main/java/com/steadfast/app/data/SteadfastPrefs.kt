@@ -144,6 +144,12 @@ class SteadfastPrefs(context: Context) {
             putInt(KEY_WATCH_ZONE_FB, stats.zoneFatBurnMin)
             putInt(KEY_WATCH_ZONE_CARDIO, stats.zoneCardioMin)
             putInt(KEY_WATCH_ZONE_PEAK, stats.zonePeakMin)
+            putInt(KEY_WATCH_DAYLIGHT_MIN, stats.daylightMinutes)
+            putInt(KEY_WATCH_LATE_NIGHT_LIGHT_MIN, stats.lateNightLightMinutes)
+            val lux = stats.latestLux
+            if (lux != null) putFloat(KEY_WATCH_LATEST_LUX, lux.toFloat()) else remove(KEY_WATCH_LATEST_LUX)
+            val baro = stats.baroPressureHpa
+            if (baro != null) putFloat(KEY_WATCH_BARO_HPA, baro.toFloat()) else remove(KEY_WATCH_BARO_HPA)
             putInt(KEY_WATCH_SLEEP_MIN, stats.sleepMinutesEstimated ?: -1)
             putString(KEY_WATCH_ACTIVITY_STATE, stats.activityState)
             val avg = stats.avgHrBpm
@@ -179,7 +185,11 @@ class SteadfastPrefs(context: Context) {
             activeMinutes = prefs.getInt(KEY_WATCH_ACTIVE_MIN, 0),
             zoneFatBurnMin = prefs.getInt(KEY_WATCH_ZONE_FB, 0),
             zoneCardioMin = prefs.getInt(KEY_WATCH_ZONE_CARDIO, 0),
-            zonePeakMin = prefs.getInt(KEY_WATCH_ZONE_PEAK, 0)
+            zonePeakMin = prefs.getInt(KEY_WATCH_ZONE_PEAK, 0),
+            daylightMinutes = prefs.getInt(KEY_WATCH_DAYLIGHT_MIN, 0),
+            lateNightLightMinutes = prefs.getInt(KEY_WATCH_LATE_NIGHT_LIGHT_MIN, 0),
+            latestLux = if (prefs.contains(KEY_WATCH_LATEST_LUX)) prefs.getFloat(KEY_WATCH_LATEST_LUX, 0f).toDouble() else null,
+            baroPressureHpa = if (prefs.contains(KEY_WATCH_BARO_HPA)) prefs.getFloat(KEY_WATCH_BARO_HPA, 0f).toDouble() else null
         )
     }
 
@@ -237,6 +247,10 @@ class SteadfastPrefs(context: Context) {
         private const val KEY_WATCH_REST_HR = "watch_rest_hr"
         private const val KEY_WATCH_MIN_HR = "watch_min_hr"
         private const val KEY_WATCH_MAX_HR = "watch_max_hr"
+        private const val KEY_WATCH_DAYLIGHT_MIN = "watch_daylight_min"
+        private const val KEY_WATCH_LATE_NIGHT_LIGHT_MIN = "watch_late_night_light_min"
+        private const val KEY_WATCH_LATEST_LUX = "watch_latest_lux"
+        private const val KEY_WATCH_BARO_HPA = "watch_baro_hpa"
         private const val KEY_DAY1_SEED_DATE = "day1_seed_date"
         private const val KEY_DAY1_SEED_STEPS = "day1_seed_steps"
     }

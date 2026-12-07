@@ -67,6 +67,8 @@ class WatchHrSampleService : Service(), SensorEventListener {
         sensorManager = sm
         val hrSensor = sm?.getDefaultSensor(Sensor.TYPE_HEART_RATE)
         val stepSensor = sm?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER)
+        val lightSensor = sm?.getDefaultSensor(Sensor.TYPE_LIGHT)
+        val pressureSensor = sm?.getDefaultSensor(Sensor.TYPE_PRESSURE)
         if (sm == null || hrSensor == null) {
             sourceNodeId?.let { sendAck(it, "fg_err_no_hr_sensor") }
             cleanupAndStop()
@@ -78,6 +80,8 @@ class WatchHrSampleService : Service(), SensorEventListener {
         ) {
             runCatching { sm.registerListener(this, stepSensor, SensorManager.SENSOR_DELAY_NORMAL) }
         }
+        lightSensor?.let { runCatching { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) } }
+        pressureSensor?.let { runCatching { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) } }
 
         val ok = runCatching {
             sm.registerListener(this, hrSensor, SensorManager.SENSOR_DELAY_FASTEST)
@@ -103,6 +107,16 @@ class WatchHrSampleService : Service(), SensorEventListener {
                 store.recordHardwareBootSteps(bootSteps)
                 store.publishToPhone(this)
             }
+            return
+        }
+        if (event.sensor.type == Sensor.TYPE_LIGHT) {
+            val lux = event.values.firstOrNull()?.toDouble() ?: -1.0
+            if (lux >= 0.0) WatchHealthStore(this).recordLightSample(lux)
+            return
+        }
+        if (event.sensor.type == Sensor.TYPE_PRESSURE) {
+            val hpa = event.values.firstOrNull()?.toDouble() ?: 0.0
+            if (hpa > 0.0) WatchHealthStore(this).recordBarometerSample(hpa, isMoving = false)
             return
         }
         if (event.sensor.type != Sensor.TYPE_HEART_RATE) return

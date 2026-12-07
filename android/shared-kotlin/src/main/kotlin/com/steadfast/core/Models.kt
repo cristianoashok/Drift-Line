@@ -81,7 +81,11 @@ data class WatchDailyStats(
     val activeMinutes: Int = 0,
     val zoneFatBurnMin: Int = 0,
     val zoneCardioMin: Int = 0,
-    val zonePeakMin: Int = 0
+    val zonePeakMin: Int = 0,
+    val daylightMinutes: Int = 0,
+    val lateNightLightMinutes: Int = 0,
+    val latestLux: Double? = null,
+    val baroPressureHpa: Double? = null
 )
 
 data class WatchWorkoutRecord(
@@ -93,7 +97,9 @@ data class WatchWorkoutRecord(
     val calories: Double,
     val distanceMeters: Double,
     val avgHrBpm: Double?,
-    val steps: Long
+    val steps: Long,
+    val reps: Int = 0,
+    val usedGps: Boolean = false
 )
 
 data class BodyWeightEntry(

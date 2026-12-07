@@ -35,6 +35,10 @@ object WearSyncContract {
     const val KEY_RESTING_HR_BPM = "resting_hr_bpm"
     const val KEY_MIN_HR_BPM = "min_hr_bpm"
     const val KEY_MAX_HR_BPM = "max_hr_bpm"
+    const val KEY_DAYLIGHT_MIN = "daylight_min"
+    const val KEY_LATE_NIGHT_LIGHT_MIN = "late_night_light_min"
+    const val KEY_LATEST_LUX = "latest_lux"
+    const val KEY_BARO_PRESSURE_HPA = "baro_pressure_hpa"
 
     const val KEY_WORKOUT_TYPE = "workout_type"
     const val KEY_WORKOUT_START_MS = "workout_start_ms"
@@ -44,4 +48,6 @@ object WearSyncContract {
     const val KEY_WORKOUT_DISTANCE = "workout_distance"
     const val KEY_WORKOUT_AVG_HR = "workout_avg_hr"
     const val KEY_WORKOUT_STEPS = "workout_steps"
+    const val KEY_WORKOUT_REPS = "workout_reps"
+    const val KEY_WORKOUT_GPS = "workout_gps"
 }

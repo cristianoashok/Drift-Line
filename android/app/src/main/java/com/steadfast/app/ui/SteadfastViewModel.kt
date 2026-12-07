@@ -268,7 +268,11 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                             activeMinutes = map.getInt(WearSyncContract.KEY_ACTIVE_MINUTES, 0),
                                             zoneFatBurnMin = map.getInt(WearSyncContract.KEY_ZONE_FAT_BURN_MIN, 0),
                                             zoneCardioMin = map.getInt(WearSyncContract.KEY_ZONE_CARDIO_MIN, 0),
-                                            zonePeakMin = map.getInt(WearSyncContract.KEY_ZONE_PEAK_MIN, 0)
+                                            zonePeakMin = map.getInt(WearSyncContract.KEY_ZONE_PEAK_MIN, 0),
+                                            daylightMinutes = map.getInt(WearSyncContract.KEY_DAYLIGHT_MIN, 0),
+                                            lateNightLightMinutes = map.getInt(WearSyncContract.KEY_LATE_NIGHT_LIGHT_MIN, 0),
+                                            latestLux = if (map.containsKey(WearSyncContract.KEY_LATEST_LUX)) map.getDouble(WearSyncContract.KEY_LATEST_LUX) else null,
+                                            baroPressureHpa = if (map.containsKey(WearSyncContract.KEY_BARO_PRESSURE_HPA)) map.getDouble(WearSyncContract.KEY_BARO_PRESSURE_HPA) else null
                                         )
                                     )
                                     imported = true
@@ -284,7 +288,9 @@ class SteadfastViewModel(application: Application) : AndroidViewModel(applicatio
                                         calories = map.getDouble(WearSyncContract.KEY_WORKOUT_CALORIES, 0.0),
                                         distanceMeters = map.getDouble(WearSyncContract.KEY_WORKOUT_DISTANCE, 0.0),
                                         avgHrBpm = if (map.containsKey(WearSyncContract.KEY_WORKOUT_AVG_HR)) map.getDouble(WearSyncContract.KEY_WORKOUT_AVG_HR) else null,
-                                        steps = map.getLong(WearSyncContract.KEY_WORKOUT_STEPS, 0L)
+                                        steps = map.getLong(WearSyncContract.KEY_WORKOUT_STEPS, 0L),
+                                        reps = map.getInt(WearSyncContract.KEY_WORKOUT_REPS, 0),
+                                        usedGps = map.getBoolean(WearSyncContract.KEY_WORKOUT_GPS, false)
                                     )
                                 )
                                 if (rowId > 0L) imported = true

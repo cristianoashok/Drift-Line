@@ -72,6 +72,24 @@ object HealthMath {
     }
 
     /**
+     * Fuses accelerometer linear deviation (m/s^2 from 9.81) and gyroscope angular speed (rad/s)
+     * to distinguish active movement from stationary wrist resting.
+     */
+    fun isWristActivelyMoving(accelDeviationFromG: Double, gyroMagRadPerSec: Double): Boolean {
+        return accelDeviationFromG > 1.1 || gyroMagRadPerSec > 0.85
+    }
+
+    /**
+     * Estimates climb floors from positive barometric altitude gain (~3.0m per floor)
+     * while ignoring tiny sensor jitter (< 0.4m) and negative descent.
+     */
+    fun deltaClimbMeters(prevAltMeters: Double, currAltMeters: Double, isMoving: Boolean): Double {
+        if (!isMoving) return 0.0
+        val diff = currAltMeters - prevAltMeters
+        return if (diff in 0.4..8.0) diff else 0.0
+    }
+
+    /**
      * Daily Readiness / Energy Score (0..100) combining Sleep, Resting HR, Activity,
      * Hydration, and Sugar-free Streak.
      */

@@ -54,4 +54,13 @@ class HealthMathTest {
         assertEquals("Peak", readiness.label)
         assertTrue(readiness.highlights.isNotEmpty())
     }
+
+    @Test
+    fun imuFusionAndBaroClimbRespectMovement() {
+        assertEquals(false, HealthMath.isWristActivelyMoving(0.2, 0.1))
+        assertEquals(true, HealthMath.isWristActivelyMoving(0.3, 1.2))
+        assertEquals(3.2, HealthMath.deltaClimbMeters(100.0, 103.2, isMoving = true), 0.001)
+        assertEquals(0.0, HealthMath.deltaClimbMeters(100.0, 103.2, isMoving = false), 0.001)
+        assertEquals(0.0, HealthMath.deltaClimbMeters(100.0, 100.1, isMoving = true), 0.001)
+    }
 }

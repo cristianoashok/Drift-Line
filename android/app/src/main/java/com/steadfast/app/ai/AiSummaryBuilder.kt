@@ -74,9 +74,9 @@ The user is breaking porn and added-sugar/junk-food habits while eating steady, 
 Current snapshot (aggregated, anonymized):
 - Streaks: ${streak.pornFreeDays} days porn-free, ${streak.sugarFreeDays} days added-sugar-free
 - Readiness / Energy: ${readiness.score}/100 (${readiness.label}) | Craving Risk: ${risk.score}/100 (${risk.tier}) — factors: ${risk.factors.joinToString("; ").ifEmpty { "none" }}
-- Last night sleep: $sleepStr (7-day avg: $avgSleepStr)
-- Watch Core Today: $steps steps, $calories kcal, ${watchStats?.floorsDaily?.toInt() ?: 0} floors, ${activeMin}m active, resting HR ${restHr ?: "?"} bpm (HR zones FatBurn/Cardio/Peak: ${watchStats?.zoneFatBurnMin ?: 0}/${watchStats?.zoneCardioMin ?: 0}/${watchStats?.zonePeakMin ?: 0} min)
-- Watch workouts (7d): ${workouts7d.size} sessions
+- Last night sleep: $sleepStr (7-day avg: $avgSleepStr) | Light exposure today: daylight ${watchStats?.daylightMinutes ?: 0}m, late-night ${watchStats?.lateNightLightMinutes ?: 0}m
+- Watch Core Today: $steps steps, $calories kcal, ${"%.1f".format(watchStats?.floorsDaily ?: 0.0)} floors, ${activeMin}m active, resting HR ${restHr ?: "?"} bpm (HR zones FatBurn/Cardio/Peak: ${watchStats?.zoneFatBurnMin ?: 0}/${watchStats?.zoneCardioMin ?: 0}/${watchStats?.zonePeakMin ?: 0} min)
+- Watch workouts (7d): ${workouts7d.size} sessions (${workouts7d.take(3).joinToString { w -> val r = if (w.reps > 0) " ${w.reps}reps" else ""; val g = if (w.usedGps) " GPS" else ""; "${w.workoutType} ${w.durationSec / 60}m$r$g" }.ifEmpty { "none" }})
 - Hydration today: $waterMlToday ml | Latest weight: $weightStr | Balanced meals (24h): $balancedMeals24h
 - Cravings (7d): total=${cravings7d.size} (porn=$pornCount, sugar=$sugarCount, delivery=$foodCount), resisted=$resistedCount/${cravings7d.size}, peak hours: $peakHours
 
@@ -115,11 +115,12 @@ Keep it under 180 words, warm, non-judgmental, and actionable.
             val restHr = watchStats?.restingHrBpm?.toInt() ?: health?.restingHeartRateBpm?.toInt()
             sb.appendLine("[Watch Core & Fitness]")
             sb.appendLine("- Sleep last night: ${sleepMin?.let { "${it / 60}h ${it % 60}m" } ?: "N/A"}")
-            sb.appendLine("- Steps today: $steps | Calories: ${watchStats?.caloriesDaily?.toInt() ?: 0} kcal | Floors: ${watchStats?.floorsDaily?.toInt() ?: 0}")
+            sb.appendLine("- Circadian light: Daylight=${watchStats?.daylightMinutes ?: 0}m, Late-night=${watchStats?.lateNightLightMinutes ?: 0}m${watchStats?.latestLux?.let { " (${it.toInt()} lx now)" } ?: ""}")
+            sb.appendLine("- Steps today: $steps | Calories: ${watchStats?.caloriesDaily?.toInt() ?: 0} kcal | Floors: ${"%.1f".format(watchStats?.floorsDaily ?: 0.0)}${watchStats?.baroPressureHpa?.let { " (${"%.1f".format(it)} hPa)" } ?: ""}")
             sb.appendLine("- Active minutes: ${watchStats?.activeMinutes ?: 0}m (Zones FatBurn=${watchStats?.zoneFatBurnMin ?: 0}m, Cardio=${watchStats?.zoneCardioMin ?: 0}m, Peak=${watchStats?.zonePeakMin ?: 0}m)")
             sb.appendLine("- Resting HR: ${restHr ?: "N/A"} bpm | Watch Avg HR: ${watchStats?.avgHrBpm?.toInt() ?: "N/A"} bpm")
             sb.appendLine("- Hydration today: $waterMlToday ml | Latest weight: ${latestWeight?.let { "%.1f kg".format(it.weightKg) } ?: "N/A"}")
-            sb.appendLine("- Workouts (7d): ${workouts7d.size} (${workouts7d.take(3).joinToString { "${it.workoutType} ${it.durationSec / 60}m" }.ifEmpty { "none" }})")
+            sb.appendLine("- Workouts (7d): ${workouts7d.size} (${workouts7d.take(3).joinToString { w -> val r = if (w.reps > 0) " ${w.reps}reps" else ""; val g = if (w.usedGps) " GPS" else ""; "${w.workoutType} ${w.durationSec / 60}m$r$g" }.ifEmpty { "none" }})")
             sb.appendLine()
         }
 
