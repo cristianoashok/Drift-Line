@@ -80,9 +80,25 @@ class DomainMatcher(initialBlockedDomains: Iterable<String> = emptyList()) {
             return host.trim().trimEnd('.').lowercase()
         }
 
-        fun fromGzipStream(stream: InputStream): DomainMatcher {
+        /**
+         * Reads a blocklist that may be gzipped or plain text. Android's asset packager
+         * can strip or decompress ".gz" assets, so never assume which one we get.
+         */
+        fun fromStream(stream: InputStream): DomainMatcher {
+            val buffered = java.io.BufferedInputStream(stream)
+            buffered.mark(2)
+            val b0 = buffered.read()
+            val b1 = buffered.read()
+            buffered.reset()
+            val isGzip = b0 == 0x1f && b1 == 0x8b
+            return fromTextStream(if (isGzip) GZIPInputStream(buffered) else buffered)
+        }
+
+        fun fromGzipStream(stream: InputStream): DomainMatcher = fromTextStream(GZIPInputStream(stream))
+
+        private fun fromTextStream(text: InputStream): DomainMatcher {
             val domains = mutableListOf<String>()
-            GZIPInputStream(stream).use { gz ->
+            text.use { gz ->
                 BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).useLines { lines ->
                     lines.forEach { line ->
                         val trimmed = line.trim()

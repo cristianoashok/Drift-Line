@@ -27,10 +27,9 @@ Everything for this project lives inside this folder. Deleting this folder remov
 ## Quick Start & Commands
 
 ### 1. Build the Full Blocklist (~115k domains)
-The repo currently ships an offline seed (`domains.txt.gz` with DoH bypass domains). When online, run:
+The repo ships the full merged list. To refresh it, run (this also updates the Android asset `blocklist.bin`):
 ```powershell
 python shared/blocklist/build_blocklist.py
-Copy-Item shared/blocklist/domains.txt.gz android/app/src/main/assets/domains.txt.gz -Force
 ```
 
 ### 2. Run Shared Core & Windows Tests

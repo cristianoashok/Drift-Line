@@ -76,14 +76,24 @@ class SteadfastVpnService : VpnService() {
     }
 
     private fun reloadMatcher() {
-        val loaded = runCatching {
-            assets.open("domains.txt.gz").use { DomainMatcher.fromGzipStream(it) }
-        }.onFailure { err ->
-            SteadfastLogger.e("VPN", "Failed loading domains.txt.gz", err)
-        }.getOrElse { DomainMatcher() }
-        loaded.addAll(prefs.getCustomBlockedDomains())
-        matcher = loaded
-        SteadfastLogger.i("VPN", "Loaded ${loaded.size} blocked domains")
+        var loaded: DomainMatcher? = null
+        for (name in BLOCKLIST_ASSET_NAMES) {
+            loaded = runCatching { assets.open(name).use { DomainMatcher.fromStream(it) } }
+                .onFailure { err -> SteadfastLogger.w("VPN", "Blocklist asset '$name' not usable: ${err.javaClass.simpleName}") }
+                .getOrNull()
+            if (loaded != null) {
+                SteadfastLogger.i("VPN", "Blocklist loaded from asset '$name'")
+                break
+            }
+        }
+        if (loaded == null) {
+            val present = runCatching { assets.list("")?.joinToString() }.getOrNull()
+            SteadfastLogger.e("VPN", "No blocklist asset found. Assets in APK: [$present]")
+        }
+        val finalMatcher = loaded ?: DomainMatcher()
+        finalMatcher.addAll(prefs.getCustomBlockedDomains())
+        matcher = finalMatcher
+        SteadfastLogger.i("VPN", "Loaded ${finalMatcher.size} blocked domains")
     }
 
     private fun startVpn() {
@@ -215,6 +225,7 @@ class SteadfastVpnService : VpnService() {
     }
 
     companion object {
+        private val BLOCKLIST_ASSET_NAMES = listOf("blocklist.bin", "domains.txt.gz", "domains.txt")
         const val ACTION_START = "com.steadfast.app.vpn.START"
         const val ACTION_STOP = "com.steadfast.app.vpn.STOP"
         const val ACTION_RELOAD_RULES = "com.steadfast.app.vpn.RELOAD"

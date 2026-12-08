@@ -144,6 +144,11 @@ def main() -> None:
         action="store_true",
         help="Build using only local doh-bypass-domains.txt and extra-blocklist.txt",
     )
+    parser.add_argument(
+        "--no-android-copy",
+        action="store_true",
+        help="Don't copy the result into android/app/src/main/assets/blocklist.bin",
+    )
     args = parser.parse_args()
 
     local_files = [
@@ -157,6 +162,13 @@ def main() -> None:
     )
     size_kb = args.output.stat().st_size / 1024.0
     print(f"Wrote {args.output}: {compact_count:,} compacted domains (from {raw_count:,} raw), {size_kb:.1f} KB gzipped.")
+
+    # Also refresh the Android app asset. Named .bin (not .gz) because Android's asset
+    # packager may strip or decompress .gz files, which made the app fail to find it.
+    android_asset = here.parent.parent / "android" / "app" / "src" / "main" / "assets" / "blocklist.bin"
+    if android_asset.parent.is_dir() and not args.no_android_copy:
+        android_asset.write_bytes(args.output.read_bytes())
+        print(f"Copied to {android_asset}")
 
 
 if __name__ == "__main__":

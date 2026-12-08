@@ -23,52 +23,76 @@ class GeminiCoachClient {
             }
 
             runCatching {
-                val endpoint = URL(
-                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$cleanKey"
-                )
-                val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 15_000
-                    readTimeout = 25_000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                var lastError: Throwable? = null
+                for (model in MODELS) {
+                    val attempt = runCatching { callModel(model, cleanKey, prompt) }
+                    val text = attempt.getOrNull()
+                    if (text != null) return@runCatching text
+                    lastError = attempt.exceptionOrNull()
+                    // Only fall through to the next model when this one doesn't exist for us.
+                    if (lastError !is ModelUnavailableException) break
                 }
-
-                val body = JSONObject().apply {
-                    put(
-                        "contents",
-                        JSONArray().put(
-                            JSONObject().apply {
-                                put(
-                                    "parts",
-                                    JSONArray().put(JSONObject().put("text", prompt))
-                                )
-                            }
-                        )
-                    )
-                }.toString()
-
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(body)
-                }
-
-                val status = conn.responseCode
-                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-                val rawResponse = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use {
-                    it.readText()
-                }
-                if (status !in 200..299) {
-                    SteadfastLogger.e("GEMINI", "HTTP $status: $rawResponse")
-                    error("Gemini API HTTP $status: $rawResponse")
-                }
-                SteadfastLogger.i("GEMINI", "Coaching response received (HTTP $status)")
-
-                val json = JSONObject(rawResponse)
-                val candidates = json.optJSONArray("candidates")
-                    ?: error("No candidates returned by Gemini API.")
-                val first = candidates.getJSONObject(0)
-                val parts = first.getJSONObject("content").getJSONArray("parts")
-                parts.getJSONObject(0).getString("text").trim()
+                throw lastError ?: IllegalStateException("Gemini request failed")
             }
         }
+
+    private class ModelUnavailableException(message: String) : Exception(message)
+
+    private fun callModel(model: String, apiKey: String, prompt: String): String {
+        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 15_000
+            readTimeout = 60_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            // Key in a header, not the URL, so it doesn't end up in logs or proxies.
+            setRequestProperty("x-goog-api-key", apiKey)
+        }
+
+        val body = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt))))
+            )
+        }.toString()
+        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
+
+        val status = conn.responseCode
+        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+        val rawResponse = stream?.let { s -> BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() } } ?: ""
+        if (status == 404) {
+            SteadfastLogger.w("GEMINI", "Model $model unavailable (404), trying next")
+            throw ModelUnavailableException("Model $model not available")
+        }
+        if (status !in 200..299) {
+            SteadfastLogger.e("GEMINI", "HTTP $status from $model: $rawResponse")
+            error("Gemini API HTTP $status: $rawResponse")
+        }
+        SteadfastLogger.i("GEMINI", "Coaching response received from $model (HTTP $status)")
+
+        val candidates = JSONObject(rawResponse).optJSONArray("candidates")
+            ?: error("No candidates returned by Gemini API.")
+        val parts = candidates.getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        val text = buildString {
+            for (i in 0 until parts.length()) {
+                val part = parts.getJSONObject(i)
+                if (part.optBoolean("thought", false)) continue
+                append(part.optString("text", ""))
+            }
+        }.trim()
+        if (text.isEmpty()) error("Gemini returned an empty answer.")
+        return text
+    }
+
+    companion object {
+        // Model names change often; the first one this API key can use wins.
+        // The *-latest aliases follow Google's current release automatically.
+        private val MODELS = listOf(
+            "gemini-flash-lite-latest",
+            "gemini-3.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-3.6-flash"
+        )
+    }
 }

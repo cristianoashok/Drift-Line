@@ -32,6 +32,29 @@ class DomainMatcherTest {
     }
 
     @Test
+    fun fromStreamDetectsGzipOrPlainText() {
+        val text = "example.xxx\n#comment\ncloudflare-dns.com\n".toByteArray()
+        val gz = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(text) } }.toByteArray()
+        val fromGz = DomainMatcher.fromStream(ByteArrayInputStream(gz))
+        val fromPlain = DomainMatcher.fromStream(ByteArrayInputStream(text))
+        assertEquals(2, fromGz.size)
+        assertEquals(2, fromPlain.size)
+        assertTrue(fromPlain.isBlocked("sub.example.xxx"))
+    }
+
+    @Test
+    fun shippedAndroidAssetHasFullBlocklist() {
+        val asset = listOf(
+            java.io.File("../app/src/main/assets/blocklist.bin"),
+            java.io.File("app/src/main/assets/blocklist.bin")
+        ).first { it.exists() }
+        val matcher = asset.inputStream().use { DomainMatcher.fromStream(it) }
+        assertTrue("asset only has ${matcher.size} domains", matcher.size > 100_000)
+        assertTrue(matcher.isBlocked("www.pornhub.com"))
+        assertTrue(matcher.isBlocked("dns.google"))
+    }
+
+    @Test
     fun safeSearchOverridesRespectYoutubeFlag() {
         val matcher = DomainMatcher()
         assertEquals(DomainMatcher.GOOGLE_SAFESEARCH_IP, matcher.safeSearchIpv4Override("www.google.com", enforceYoutubeRestricted = false))
